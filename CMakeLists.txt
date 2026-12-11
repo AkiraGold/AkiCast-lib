@@ -86,6 +86,10 @@ if(AKICAST_BUILD_TESTS)
     target_include_directories(akicast_volume_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
     target_link_libraries(akicast_volume_test PRIVATE akicast::akicast)
 
+    add_executable(akicast_pcm_ring_test tests/pcm_ring_test.cpp)
+    target_include_directories(akicast_pcm_ring_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_link_libraries(akicast_pcm_ring_test PRIVATE akicast::akicast)
+
     add_executable(akicast_bplist_test tests/bplist_extract_test.cpp)
     target_include_directories(akicast_bplist_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
     target_link_libraries(akicast_bplist_test PRIVATE akicast::akicast)

@@ -57,6 +57,14 @@ typedef struct akicast_config {
     uint32_t connect_timeout_ms; /* whole akicast_connect budget; 0 = default (30000) */
 } akicast_config;
 
+typedef struct akicast_stats {
+    uint64_t frames_accepted;
+    uint64_t frames_dropped; /* frames rejected because the PCM queue was full */
+    uint64_t underruns;      /* packets filled with silence after startup */
+    uint32_t queued_frames;
+    uint32_t queue_capacity_frames;
+} akicast_stats;
+
 AKICAST_API void akicast_config_init(akicast_config *cfg);
 
 AKICAST_API akicast_ctx *akicast_create(const akicast_config *cfg);
@@ -70,6 +78,9 @@ AKICAST_API void akicast_disconnect(akicast_ctx *ctx);
 /** Interleaved s16le PCM. frames = samples/channel. Returns frames accepted, or <0. */
 AKICAST_API int akicast_push_pcm(akicast_ctx *ctx, const int16_t *interleaved,
                                  size_t frames);
+
+/** Counters accumulate over the context's lifetime. Returns 0, or -1 for NULL arguments. */
+AKICAST_API int akicast_get_stats(const akicast_ctx *ctx, akicast_stats *out);
 
 /** Queue a volume change for the current or next connection. Values are clamped to 0–100. */
 AKICAST_API void akicast_set_volume(akicast_ctx *ctx, int volume_0_100);

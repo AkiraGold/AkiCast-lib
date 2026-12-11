@@ -1,6 +1,7 @@
 #include "context.hpp"
 
 #include "log.hpp"
+#include "pcm_ring.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -162,12 +163,8 @@ void Context::sender_loop()
         {
             std::lock_guard lock(ring_mu_);
             if (ring_count_ >= kAlacFrames) {
-                for (size_t i = 0; i < kAlacFrames; ++i) {
-                    const size_t src = ring_read_ * cfg_.channels;
-                    frame[i * cfg_.channels] = ring_[src];
-                    frame[i * cfg_.channels + 1] = ring_[src + 1];
-                    ring_read_ = (ring_read_ + 1) % kPcmRingFrames;
-                }
+                ring_read_ = copy_pcm_ring(frame.data(), 0, ring_.data(), ring_read_, kAlacFrames,
+                                           kPcmRingFrames, cfg_.channels, false);
                 ring_count_ -= kAlacFrames;
                 have = true;
             }
@@ -198,33 +195,28 @@ int Context::push_pcm(const int16_t *interleaved, size_t frames)
     if (cfg_.channels != 2 || cfg_.sample_rate != 44100)
         return -3;
 
-    const size_t ch = cfg_.channels;
-    size_t accepted = 0;
-
-    {
-        std::lock_guard lock(ring_mu_);
-        const size_t capacity = kPcmRingFrames;
-        while (accepted < frames) {
-            if (ring_count_ >= capacity) {
-                frames_dropped_.fetch_add(frames - accepted, std::memory_order_relaxed);
-                break;
-            }
-            const size_t space = capacity - ring_count_;
-            const size_t chunk = std::min(space, frames - accepted);
-            for (size_t i = 0; i < chunk; ++i) {
-                const size_t dst = ring_write_ * ch;
-                const size_t src = (accepted + i) * ch;
-                ring_[dst] = interleaved[src];
-                ring_[dst + 1] = interleaved[src + 1];
-                ring_write_ = (ring_write_ + 1) % capacity;
-            }
-            ring_count_ += chunk;
-            accepted += chunk;
-        }
+    std::lock_guard lock(ring_mu_);
+    if (!connected_.load(std::memory_order_acquire))
+        return -2;
+    const size_t accepted = std::min(kPcmRingFrames - ring_count_, frames);
+    if (accepted) {
+        ring_write_ = copy_pcm_ring(ring_.data(), ring_write_, interleaved, 0, accepted,
+                                    kPcmRingFrames, cfg_.channels, true);
+        ring_count_ += accepted;
     }
-
+    frames_dropped_.fetch_add(frames - accepted, std::memory_order_relaxed);
     frames_accepted_.fetch_add(accepted, std::memory_order_relaxed);
     return static_cast<int>(accepted);
+}
+
+void Context::get_stats(akicast_stats &out) const
+{
+    std::lock_guard lock(ring_mu_);
+    out.frames_accepted = frames_accepted_.load(std::memory_order_relaxed);
+    out.frames_dropped = frames_dropped_.load(std::memory_order_relaxed);
+    out.underruns = underruns_.load(std::memory_order_relaxed);
+    out.queued_frames = static_cast<uint32_t>(ring_count_);
+    out.queue_capacity_frames = kPcmRingFrames;
 }
 
 void Context::set_volume(int volume_0_100)

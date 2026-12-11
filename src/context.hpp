@@ -35,16 +35,13 @@ public:
     void disconnect();
 
     int push_pcm(const int16_t *interleaved, size_t frames);
+    void get_stats(akicast_stats &out) const;
 
     void set_volume(int volume_0_100);
     int volume() const { return is_connected() ? client_->volume() : -1; }
     void set_latency_mode(int mode);
 
     bool is_connected() const { return connected_.load(std::memory_order_acquire); }
-    uint64_t underruns() const { return underruns_.load(std::memory_order_relaxed); }
-
-    uint64_t frames_accepted() const { return frames_accepted_.load(std::memory_order_relaxed); }
-    uint64_t frames_dropped() const { return frames_dropped_.load(std::memory_order_relaxed); }
 
 private:
     void emit(akicast_event event, int code, const char *message);
@@ -65,7 +62,7 @@ private:
     std::atomic<bool> sender_run_{false};
     std::thread sender_;
 
-    std::mutex ring_mu_;
+    mutable std::mutex ring_mu_;
     std::vector<int16_t> ring_;
     size_t ring_write_ = 0;
     size_t ring_read_ = 0;

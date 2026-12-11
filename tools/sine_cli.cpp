@@ -1,6 +1,7 @@
 #include "akicast.h"
 
 #include <chrono>
+#include <cinttypes>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -162,6 +163,10 @@ int main(int argc, char **argv)
 
     const auto elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     std::printf("pushed %zu frames in %.2fs (connected=%d)\n", sent, elapsed, akicast_is_connected(ctx));
+    akicast_stats stats{};
+    if (akicast_get_stats(ctx, &stats) == 0)
+        std::printf("queue: %" PRIu32 "/%" PRIu32 " frames, dropped: %" PRIu64 ", underruns: %" PRIu64 "\n",
+                    stats.queued_frames, stats.queue_capacity_frames, stats.frames_dropped, stats.underruns);
     const int reported_volume = akicast_get_volume(ctx);
     if (reported_volume >= 0)
         std::printf("receiver volume: %d/100\n", reported_volume);

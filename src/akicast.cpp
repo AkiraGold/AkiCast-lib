@@ -61,6 +61,14 @@ int akicast_push_pcm(akicast_ctx *ctx, const int16_t *interleaved, size_t frames
     return reinterpret_cast<akicast::Context *>(ctx)->push_pcm(interleaved, frames);
 }
 
+int akicast_get_stats(const akicast_ctx *ctx, akicast_stats *out)
+{
+    if (!ctx || !out)
+        return -1;
+    reinterpret_cast<const akicast::Context *>(ctx)->get_stats(*out);
+    return 0;
+}
+
 void akicast_set_volume(akicast_ctx *ctx, int volume_0_100)
 {
     if (!ctx)

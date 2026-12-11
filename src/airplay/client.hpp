@@ -108,7 +108,7 @@ private:
     Bytes encode_pcm_to_alac(const int16_t *pcm_352_stereo) const;
     Bytes current_ntp_timestamp() const;
     Bytes ntp_from_unix_ns(int64_t unix_ns) const;
-    void send_rtp_packet(const Bytes &pcm_bytes);
+    void send_rtp_packet(const int16_t *pcm);
     void send_control_sync();
 
     std::string host_;

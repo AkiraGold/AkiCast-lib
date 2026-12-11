@@ -52,6 +52,8 @@ Discovery is a blocking LAN scan. Call it on a worker thread in GUI apps and cop
 
 `akicast_set_volume()` queues a change. `akicast_get_volume()` returns the latest receiver-reported value without blocking, or `-1` until the receiver reports a value. The library polls every 2.5 seconds and after a set; it leaves the receiver's volume alone unless the app requests a change.
 
+Use `akicast_get_stats()` to inspect PCM queue depth and cumulative accepted frames, dropped frames, and underruns. The sine tool prints these counters after streaming.
+
 ```c
 akicast_ctx *akicast_create(const akicast_config *);
 int  akicast_connect(akicast_ctx *, const char *host, uint16_t port);

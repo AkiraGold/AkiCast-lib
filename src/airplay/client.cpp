@@ -260,9 +260,7 @@ int Client::send_pcm_frames(const int16_t *interleaved_352, size_t frames)
 {
     if (!connected_ || state_ != RtspState::Playing || !interleaved_352 || frames != 352)
         return -1;
-    Bytes pcm(reinterpret_cast<const uint8_t *>(interleaved_352),
-              reinterpret_cast<const uint8_t *>(interleaved_352) + frames * 2 * sizeof(int16_t));
-    send_rtp_packet(pcm);
+    send_rtp_packet(interleaved_352);
     return 0;
 }
 
@@ -1393,9 +1391,9 @@ Bytes Client::encode_pcm_to_alac(const int16_t *pcm) const
     return out;
 }
 
-void Client::send_rtp_packet(const Bytes &pcm_bytes)
+void Client::send_rtp_packet(const int16_t *pcm)
 {
-    if (!audio_.is_open() || audio_port_ == 0 || pcm_bytes.size() != 352 * 4)
+    if (!audio_.is_open() || audio_port_ == 0)
         return;
     if (!anchor_set_) {
         anchor_ns_ = std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -1420,7 +1418,7 @@ void Client::send_rtp_packet(const Bytes &pcm_bytes)
     header[10] = static_cast<uint8_t>((ssrc >> 8) & 0xff);
     header[11] = static_cast<uint8_t>(ssrc & 0xff);
 
-    Bytes payload = encode_pcm_to_alac(reinterpret_cast<const int16_t *>(pcm_bytes.data()));
+    Bytes payload = encode_pcm_to_alac(pcm);
     if (payload.empty())
         return;
     if (credentials_) {
