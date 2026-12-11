@@ -18,6 +18,7 @@
 #    define NOMINMAX
 #  endif
 #  include <windows.h>
+#  include <avrt.h>
 #  include <timeapi.h>
 #endif
 
@@ -149,6 +150,18 @@ void Context::sender_loop()
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
+
+#ifdef _WIN32
+    struct AudioScheduling {
+        DWORD task_id = 0;
+        HANDLE task = AvSetMmThreadCharacteristicsW(L"Audio", &task_id);
+        ~AudioScheduling()
+        {
+            if (task)
+                AvRevertMmThreadCharacteristics(task);
+        }
+    } audio_scheduling;
+#endif
 
     std::vector<int16_t> frame(kAlacFrames * cfg_.channels);
     const auto start = clock::now();

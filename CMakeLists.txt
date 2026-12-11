@@ -48,7 +48,7 @@ find_package(Threads REQUIRED)
 target_link_libraries(akicast PUBLIC OpenSSL::SSL OpenSSL::Crypto Threads::Threads)
 
 if(WIN32)
-    target_link_libraries(akicast PRIVATE ws2_32 winmm iphlpapi)
+    target_link_libraries(akicast PRIVATE ws2_32 winmm iphlpapi avrt)
 endif()
 
 if(AKICAST_BUILD_SHARED)
