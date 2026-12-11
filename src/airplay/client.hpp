@@ -7,6 +7,7 @@
 #include "net/socket.hpp"
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -38,6 +39,8 @@ public:
     uint32_t target_latency_frames() const { return target_latency_frames_; }
 
     const std::string &last_error() const { return last_error_; }
+
+    void set_connect_timeout_ms(int ms) { connect_timeout_ms_ = ms; }
 
 private:
     enum class RtspState {
@@ -73,7 +76,8 @@ private:
     bool send_rtsp(const std::string &method, const std::string &uri,
                    const std::map<std::string, std::string> &headers = {},
                    const Bytes &body = {});
-    bool wait_response(Bytes &headers_out, Bytes &body_out, int timeout_ms = 30000);
+    bool wait_response(Bytes &headers_out, Bytes &body_out, int timeout_ms);
+    int connect_remaining_ms() const;
     void feed_recv(const Bytes &raw);
     int parse_status(const Bytes &headers) const;
     std::map<std::string, std::string> parse_headers(const Bytes &headers) const;
@@ -115,6 +119,8 @@ private:
     std::string session_id_;
     std::string active_remote_ = "0";
     std::string last_error_;
+    int connect_timeout_ms_ = 30000;
+    std::chrono::steady_clock::time_point connect_deadline_;
 
     net::TcpSocket rtsp_;
     net::UdpSocket audio_;

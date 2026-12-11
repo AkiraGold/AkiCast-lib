@@ -1,5 +1,7 @@
 #include "context.hpp"
 
+#include "log.hpp"
+
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -76,6 +78,9 @@ int Context::connect(const char *host, uint16_t port)
         port_ = port;
         client_->set_latency_mode(latency_mode_);
         client_->set_volume(volume_);
+        client_->set_connect_timeout_ms(static_cast<int>(
+            std::min(cfg_.connect_timeout_ms ? cfg_.connect_timeout_ms : kDefaultConnectTimeoutMs,
+                     kMaxConnectTimeoutMs)));
     }
 
     const int rc = client_->connect(host, port);
@@ -99,10 +104,9 @@ void Context::disconnect()
 {
     const bool was = connected_.exchange(false, std::memory_order_acq_rel);
     stop_sender();
-    if (was && std::getenv("AKICAST_DEBUG"))
-        std::fprintf(stderr, "[akicast] underruns=%llu dropped=%llu\n",
-                     static_cast<unsigned long long>(underruns_.load()),
-                     static_cast<unsigned long long>(frames_dropped_.load()));
+    if (was)
+        debug_log("underruns=%llu dropped=%llu", static_cast<unsigned long long>(underruns_.load()),
+                  static_cast<unsigned long long>(frames_dropped_.load()));
     if (client_)
         client_->disconnect();
 

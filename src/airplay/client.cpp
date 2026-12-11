@@ -2,11 +2,13 @@
 
 #include "crypto/ed25519.hpp"
 #include "crypto/x25519.hpp"
+#include "env.hpp"
 #include "homekit/bplist.hpp"
 #include "homekit/encryption.hpp"
 #include "homekit/number.hpp"
 #include "homekit/tlv.hpp"
 #include "homekit/util.hpp"
+#include "log.hpp"
 
 #include <openssl/rand.h>
 
@@ -165,11 +167,11 @@ void Client::reset_session()
 void Client::load_or_create_ed25519()
 {
 #ifdef _WIN32
-    const char *home = std::getenv("USERPROFILE");
+    const std::string home = env_value("USERPROFILE");
 #else
-    const char *home = std::getenv("HOME");
+    const std::string home = env_value("HOME");
 #endif
-    std::string path = home ? (std::string(home) + "/.akicast_ed25519") : ".akicast_ed25519";
+    const std::string path = home.empty() ? ".akicast_ed25519" : home + "/.akicast_ed25519";
     std::ifstream in(path, std::ios::binary);
     Bytes key(32);
     if (in) {
@@ -197,8 +199,10 @@ int Client::connect(const std::string &host, uint16_t port)
     host_ = host;
     port_ = port;
     load_or_create_ed25519();
-    if (!rtsp_.connect(host, port)) {
-        last_error_ = "TCP connect failed";
+    connect_deadline_ =
+        std::chrono::steady_clock::now() + std::chrono::milliseconds(connect_timeout_ms_);
+    if (!rtsp_.connect(host, port, std::max(1, connect_remaining_ms()))) {
+        last_error_ = connect_remaining_ms() <= 0 ? "TCP connect timed out" : "TCP connect failed";
         return -2;
     }
     state_ = RtspState::AuthSetup;
@@ -208,7 +212,7 @@ int Client::connect(const std::string &host, uint16_t port)
             return -3;
         }
         Bytes headers, body;
-        if (!wait_response(headers, body)) {
+        if (!wait_response(headers, body, connect_remaining_ms())) {
             if (last_error_.empty())
                 last_error_ = "RTSP timeout";
             disconnect();
@@ -235,9 +239,9 @@ void Client::disconnect()
             "rtsp://" + client_local_ip() + "/" + std::to_string(announce_session_id_);
         send_rtsp("TEARDOWN", uri);
     }
-    if (connected_ && std::getenv("AKICAST_DEBUG"))
-        std::fprintf(stderr, "[akicast] retransmit stats: requests=%u resent=%u missed=%u\n",
-                     stat_resend_requests_.load(), stat_resent_.load(), stat_resend_missed_.load());
+    if (connected_)
+        debug_log("retransmit stats: requests=%u resent=%u missed=%u", stat_resend_requests_.load(),
+                  stat_resent_.load(), stat_resend_missed_.load());
     stop_timing_thread();
     rtsp_.close();
     audio_.close();
@@ -376,6 +380,13 @@ void Client::feed_recv(const Bytes &raw)
     }
 }
 
+int Client::connect_remaining_ms() const
+{
+    const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(
+        connect_deadline_ - std::chrono::steady_clock::now());
+    return left.count() > 0 ? static_cast<int>(left.count()) : 0;
+}
+
 bool Client::wait_response(Bytes &headers_out, Bytes &body_out, int timeout_ms)
 {
     headers_out.clear();
@@ -436,9 +447,7 @@ bool Client::wait_response(Bytes &headers_out, Bytes &body_out, int timeout_ms)
             }
             continue;
         }
-        if (std::getenv("AKICAST_DEBUG"))
-            std::fprintf(stderr, "[akicast] recv %zu bytes (state %d)\n", chunk.size(),
-                         static_cast<int>(state_));
+        debug_log("recv %zu bytes (state %d)", chunk.size(), static_cast<int>(state_));
         feed_recv(chunk);
     }
 }
@@ -810,16 +819,15 @@ bool Client::send_setup2()
         last_error_ = "SETUP2 encryption failed";
         return false;
     }
-    if (std::getenv("AKICAST_DEBUG"))
-        std::fprintf(stderr, "[akicast] SETUP2 plain=%zu enc=%zu plist=%zu ctrl=%u timing=%u\n",
-                     plain.size(), enc.size(), body.size(), control_port_, timing_port_);
+    debug_log("SETUP2 plain=%zu enc=%zu plist=%zu ctrl=%u timing=%u", plain.size(), enc.size(),
+              body.size(), control_port_, timing_port_);
     return send_raw(enc);
 }
 
 bool Client::send_record()
 {
     if (event_port_ > 0 && credentials_) {
-        event_.connect(host_, event_port_);
+        event_.connect(host_, event_port_, std::max(1, connect_remaining_ms()));
     }
     const std::string uri =
         "rtsp://" + client_local_ip() + "/" + std::to_string(announce_session_id_);
@@ -906,9 +914,7 @@ bool Client::process_response(const Bytes &headers, const Bytes &body)
 {
     const int status = parse_status(headers);
     auto hmap = parse_headers(headers);
-    if (std::getenv("AKICAST_DEBUG"))
-        std::fprintf(stderr, "[akicast] state=%d status=%d body=%zu\n", static_cast<int>(state_),
-                     status, body.size());
+    debug_log("state=%d status=%d body=%zu", static_cast<int>(state_), status, body.size());
 
     if (status != 200) {
         if (status == 404 && state_ == RtspState::AuthSetup) {
@@ -1264,8 +1270,8 @@ void Client::control_loop()
             const uint16_t first = static_cast<uint16_t>((msg[4] << 8) | msg[5]);
             const uint16_t count = static_cast<uint16_t>((msg[6] << 8) | msg[7]);
             handle_retransmit_request(first, count);
-        } else if (std::getenv("AKICAST_DEBUG")) {
-            std::fprintf(stderr, "[akicast] control packet type=0x%02x len=%zu\n", msg[1], msg.size());
+        } else {
+            debug_log("control packet type=0x%02x len=%zu", msg[1], msg.size());
         }
     }
 }
@@ -1273,8 +1279,7 @@ void Client::control_loop()
 void Client::handle_retransmit_request(uint16_t first_seq, uint16_t count)
 {
     ++stat_resend_requests_;
-    if (std::getenv("AKICAST_DEBUG"))
-        std::fprintf(stderr, "[akicast] retransmit request seq=%u count=%u\n", first_seq, count);
+    debug_log("retransmit request seq=%u count=%u", first_seq, count);
     if (count > 64)
         count = 64;
     for (uint16_t i = 0; i < count; ++i) {

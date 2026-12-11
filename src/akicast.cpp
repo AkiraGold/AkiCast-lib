@@ -11,6 +11,7 @@ void akicast_config_init(akicast_config *cfg)
     cfg->channels = akicast::kDefaultChannels;
     cfg->user = nullptr;
     cfg->on_event = nullptr;
+    cfg->connect_timeout_ms = 0;
 }
 
 akicast_ctx *akicast_create(const akicast_config *cfg)

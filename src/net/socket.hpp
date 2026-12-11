@@ -23,7 +23,8 @@ public:
     TcpSocket(const TcpSocket &) = delete;
     TcpSocket &operator=(const TcpSocket &) = delete;
 
-    bool connect(const std::string &host, uint16_t port);
+    /* timeout_ms <= 0 blocks on the OS default; DNS lookup is not covered by the timeout */
+    bool connect(const std::string &host, uint16_t port, int timeout_ms = 0);
     void close();
     bool is_open() const { return fd_ != kInvalidSock; }
 

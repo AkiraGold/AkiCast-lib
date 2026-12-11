@@ -35,7 +35,7 @@ static void on_event(akicast_ctx *, akicast_event event, int code, const char *m
 static void usage(const char *argv0)
 {
     std::fprintf(stderr,
-                 "Usage: %s [--host HOST] [--port PORT] [--seconds N] [--hz F] [--latency MODE]\n"
+                 "Usage: %s [--host HOST] [--port PORT] [--seconds N] [--hz F] [--latency MODE] [--connect-timeout MS]\n"
                  "  MODE: normal|low|gaming|ultra|extreme|turbo\n"
                  "Connects with a blocking AirPlay 2 handshake, then streams ALAC RTP.\n",
                  argv0);
@@ -65,6 +65,7 @@ int main(int argc, char **argv)
     double seconds = 2.0;
     double hz = 440.0;
     int latency = AKICAST_LATENCY_LOW;
+    uint32_t connect_timeout_ms = 0;
 
     for (int i = 1; i < argc; ++i) {
         if (!std::strcmp(argv[i], "--host") && i + 1 < argc) {
@@ -75,6 +76,8 @@ int main(int argc, char **argv)
             seconds = std::atof(argv[++i]);
         } else if (!std::strcmp(argv[i], "--hz") && i + 1 < argc) {
             hz = std::atof(argv[++i]);
+        } else if (!std::strcmp(argv[i], "--connect-timeout") && i + 1 < argc) {
+            connect_timeout_ms = static_cast<uint32_t>(std::strtoul(argv[++i], nullptr, 10));
         } else if (!std::strcmp(argv[i], "--latency") && i + 1 < argc) {
             latency = parse_latency(argv[++i]);
             if (latency < 0) {
@@ -95,6 +98,7 @@ int main(int argc, char **argv)
     akicast_config cfg;
     akicast_config_init(&cfg);
     cfg.on_event = on_event;
+    cfg.connect_timeout_ms = connect_timeout_ms;
 
     akicast_ctx *ctx = akicast_create(&cfg);
     if (!ctx) {

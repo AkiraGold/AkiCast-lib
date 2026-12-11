@@ -15,6 +15,8 @@ namespace akicast {
 
 constexpr uint32_t kDefaultSampleRate = 44100;
 constexpr uint16_t kDefaultChannels = 2;
+constexpr uint32_t kDefaultConnectTimeoutMs = 30000;
+constexpr uint32_t kMaxConnectTimeoutMs = 600000;
 constexpr size_t kPcmRingFrames = 44100;
 constexpr size_t kAlacFrames = 352;
 constexpr size_t kPrefillFrames = kAlacFrames * 3;

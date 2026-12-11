@@ -44,6 +44,7 @@ typedef struct akicast_config {
     uint16_t channels;      /* currently only 2 */
     void *user;
     akicast_event_fn on_event;
+    uint32_t connect_timeout_ms; /* whole akicast_connect budget; 0 = default (30000) */
 } akicast_config;
 
 AKICAST_API void akicast_config_init(akicast_config *cfg);

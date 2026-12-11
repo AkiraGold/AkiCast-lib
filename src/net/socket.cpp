@@ -11,6 +11,7 @@
 #  include <ws2tcpip.h>
 #else
 #  include <arpa/inet.h>
+#  include <fcntl.h>
 #  include <netdb.h>
 #  include <netinet/in.h>
 #  include <sys/socket.h>
@@ -19,6 +20,7 @@
 #endif
 
 #include <cerrno>
+#include <chrono>
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
@@ -42,6 +44,16 @@ void net_init()
 }
 
 void close_sock(sock_t s) { ::closesocket(static_cast<SOCKET>(s)); }
+void set_nonblocking(sock_t s, bool on)
+{
+    u_long mode = on ? 1 : 0;
+    ioctlsocket(static_cast<SOCKET>(s), FIONBIO, &mode);
+}
+bool connect_in_progress()
+{
+    const int e = WSAGetLastError();
+    return e == WSAEWOULDBLOCK || e == WSAEINPROGRESS;
+}
 bool transient_error()
 {
     const int e = WSAGetLastError();
@@ -57,6 +69,12 @@ constexpr int kSendFlags = 0;
 
 void net_init() {}
 void close_sock(sock_t s) { ::close(s); }
+void set_nonblocking(sock_t s, bool on)
+{
+    const int flags = fcntl(s, F_GETFL, 0);
+    fcntl(s, F_SETFL, on ? (flags | O_NONBLOCK) : (flags & ~O_NONBLOCK));
+}
+bool connect_in_progress() { return errno == EINPROGRESS || errno == EINTR; }
 bool transient_error() { return errno == EINTR || errno == EAGAIN; }
 #endif
 
@@ -68,6 +86,33 @@ void suppress_sigpipe([[maybe_unused]] sock_t s)
     const int on = 1;
     setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof(on));
 #endif
+}
+
+bool connect_timed(sock_t s, const sockaddr *addr, int len, int timeout_ms)
+{
+    if (timeout_ms <= 0)
+        return ::connect(s, addr, len) == 0;
+
+    set_nonblocking(s, true);
+    bool ok = ::connect(s, addr, len) == 0;
+    if (!ok && connect_in_progress()) {
+        fd_set wfds, efds;
+        FD_ZERO(&wfds);
+        FD_ZERO(&efds);
+        FD_SET(s, &wfds);
+        FD_SET(s, &efds);
+        timeval tv{};
+        tv.tv_sec = timeout_ms / 1000;
+        tv.tv_usec = (timeout_ms % 1000) * 1000;
+        if (select(static_cast<int>(s) + 1, nullptr, &wfds, &efds, &tv) > 0) {
+            int err = 0;
+            socklen_t elen = sizeof(err);
+            ok = getsockopt(s, SOL_SOCKET, SO_ERROR, reinterpret_cast<char *>(&err), &elen) == 0 &&
+                 err == 0;
+        }
+    }
+    set_nonblocking(s, false);
+    return ok;
 }
 
 int select_readable(sock_t s, int timeout_ms)
@@ -98,9 +143,11 @@ void TcpSocket::close()
     }
 }
 
-bool TcpSocket::connect(const std::string &host, uint16_t port)
+bool TcpSocket::connect(const std::string &host, uint16_t port, int timeout_ms)
 {
     close();
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
 
     addrinfo hints{};
     hints.ai_family = AF_UNSPEC;
@@ -116,7 +163,18 @@ bool TcpSocket::connect(const std::string &host, uint16_t port)
         fd = static_cast<sock_t>(::socket(p->ai_family, p->ai_socktype, p->ai_protocol));
         if (!valid(fd))
             continue;
-        if (::connect(fd, p->ai_addr, static_cast<int>(p->ai_addrlen)) == 0)
+        int left = 0;
+        if (timeout_ms > 0) {
+            left = static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                        deadline - std::chrono::steady_clock::now())
+                                        .count());
+            if (left <= 0) {
+                close_sock(fd);
+                fd = kInvalidSock;
+                break;
+            }
+        }
+        if (connect_timed(fd, p->ai_addr, static_cast<int>(p->ai_addrlen), left))
             break;
         close_sock(fd);
         fd = kInvalidSock;
