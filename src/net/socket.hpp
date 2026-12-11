@@ -32,6 +32,7 @@ public:
     Bytes recv_some(size_t max_bytes, int timeout_ms = 5000);
 
     std::string local_ip() const;
+    std::string peer_ip() const;
 
 private:
     sock_t fd_ = kInvalidSock;

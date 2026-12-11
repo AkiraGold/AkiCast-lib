@@ -105,14 +105,13 @@ private:
     Bytes generate_sdp(const std::string &fpaeskey_b64, const std::string &aesiv_b64) const;
     std::string client_local_ip() const;
 
-    Bytes encode_pcm_to_alac(const int16_t *pcm_352_stereo) const;
+    void encode_pcm_to_alac(const int16_t *pcm_352_stereo, Bytes &out) const;
     Bytes current_ntp_timestamp() const;
     Bytes ntp_from_unix_ns(int64_t unix_ns) const;
     void send_rtp_packet(const int16_t *pcm);
     void send_control_sync();
 
-    std::string host_;
-    uint16_t port_ = 0;
+    std::string receiver_ip_;
     std::atomic<bool> connected_{false};
     RtspState state_ = RtspState::Closed;
     int cseq_ = 1;
@@ -138,6 +137,9 @@ private:
     std::mutex history_mu_;
     std::vector<Bytes> history_;
     std::vector<int32_t> history_seq_;
+    Bytes alac_frame_;
+    Bytes encrypted_frame_;
+    Bytes rtp_packet_;
     std::atomic<uint32_t> stat_resend_requests_{0};
     std::atomic<uint32_t> stat_resent_{0};
     std::atomic<uint32_t> stat_resend_missed_{0};

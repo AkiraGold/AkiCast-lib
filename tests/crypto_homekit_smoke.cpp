@@ -71,6 +71,26 @@ int main()
     Credentials cred2("id", Bytes{1, 2}, "pair", Bytes(32, 3), key);
     expect(cred2.decrypt(enc) == plain, "cred decrypt roundtrip");
 
+    const Bytes audio(1416, 0xc4);
+    const Bytes aad{1, 2, 3, 4, 5, 6, 7, 8};
+    Bytes packet;
+    for (uint64_t audio_nonce : {140ULL, 141ULL, 65536ULL}) {
+        const Bytes explicit_nonce = pack_u64_le(audio_nonce);
+        auto [cipher, tag] = encrypt_and_seal(audio, &aad, explicit_nonce, key);
+        bytes_append(cipher, tag);
+        bytes_append(cipher, explicit_nonce);
+        expect(cred.encrypt_audio(audio, aad, audio_nonce, packet) && packet == cipher,
+               "reused audio cipher matches one-shot encryption");
+    }
+
+    const Bytes new_key(32, 0x62);
+    cred.set_write_key(new_key);
+    auto [new_cipher, new_tag] = encrypt_and_seal(audio, nullptr, pack_u64_le(145), new_key);
+    bytes_append(new_cipher, new_tag);
+    bytes_append(new_cipher, pack_u64_le(145));
+    expect(cred.encrypt_audio(audio, {}, 145, packet) && packet == new_cipher,
+           "audio cipher reinitializes after a key change");
+
     const Bytes shk(32, 0x55);
     const Bytes plist = bplist_create_setup_ap2_2(6000, shk, 42, 11025, 88200);
     expect(plist.size() > 8 && bytes_as_string(bytes_left(plist, 8)) == "bplist00", "bplist create");

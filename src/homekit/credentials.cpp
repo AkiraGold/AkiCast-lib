@@ -5,6 +5,8 @@
 #include "homekit/util.hpp"
 
 #include <algorithm>
+#include <array>
+#include <climits>
 #include <sstream>
 
 namespace akicast::homekit {
@@ -105,19 +107,44 @@ Bytes Credentials::decrypt(const Bytes &message)
     return result;
 }
 
-Bytes Credentials::encrypt_audio(const Bytes &audio, const Bytes *aad, uint64_t nonce)
+void Credentials::set_write_key(const Bytes &key)
 {
-    Bytes nonce_bytes = pack_u64_le(nonce);
-    bytes_prepend(nonce_bytes, 4, 0);
+    write_key_ = key;
+    audio_cipher_.reset();
+}
 
-    auto enc = encrypt_and_seal(audio, aad, nonce_bytes, write_key_);
-    if (enc.first.empty())
-        return {};
+bool Credentials::encrypt_audio(const Bytes &audio, std::span<const uint8_t> aad, uint64_t nonce,
+                                Bytes &out)
+{
+    if (write_key_.size() != 32 || audio.size() > INT_MAX || aad.size() > INT_MAX)
+        return false;
 
-    Bytes result = std::move(enc.first);
-    bytes_append(result, enc.second);
-    bytes_append(result, pack_u64_le(nonce));
-    return result;
+    std::array<uint8_t, 12> iv{};
+    for (size_t i = 0; i < 8; ++i)
+        iv[4 + i] = static_cast<uint8_t>(nonce >> (8 * i));
+
+    const bool first = !audio_cipher_;
+    if (first)
+        audio_cipher_.reset(EVP_CIPHER_CTX_new());
+    auto *ctx = audio_cipher_.get();
+    out.resize(audio.size() + 16 + 8);
+    int written = 0;
+    int final = 0;
+    if (!ctx ||
+        EVP_EncryptInit_ex(ctx, first ? EVP_chacha20_poly1305() : nullptr, nullptr,
+                           first ? write_key_.data() : nullptr, iv.data()) != 1 ||
+        (!aad.empty() && EVP_EncryptUpdate(ctx, nullptr, &written, aad.data(),
+                                          static_cast<int>(aad.size())) != 1) ||
+        EVP_EncryptUpdate(ctx, out.data(), &written, audio.data(), static_cast<int>(audio.size())) != 1 ||
+        EVP_EncryptFinal_ex(ctx, out.data() + written, &final) != 1 ||
+        static_cast<size_t>(written) + static_cast<size_t>(final) != audio.size() ||
+        EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_AEAD_GET_TAG, 16, out.data() + audio.size()) != 1) {
+        audio_cipher_.reset();
+        out.clear();
+        return false;
+    }
+    std::copy(iv.begin() + 4, iv.end(), out.end() - 8);
+    return true;
 }
 
 }

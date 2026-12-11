@@ -59,8 +59,8 @@ typedef struct akicast_config {
 
 typedef struct akicast_stats {
     uint64_t frames_accepted;
-    uint64_t frames_dropped; /* frames rejected because the PCM queue was full */
-    uint64_t underruns;      /* packets filled with silence after startup */
+    uint64_t frames_dropped; /* rejected when the PCM queue is full */
+    uint64_t underruns;      /* silence packets after startup */
     uint32_t queued_frames;
     uint32_t queue_capacity_frames;
 } akicast_stats;
@@ -70,7 +70,7 @@ AKICAST_API void akicast_config_init(akicast_config *cfg);
 AKICAST_API akicast_ctx *akicast_create(const akicast_config *cfg);
 AKICAST_API void akicast_destroy(akicast_ctx *ctx);
 
-/** Blocking handshake. 0 = playing, negative = error. */
+/** Blocks until playing (0) or failure (<0). Host must resolve to IPv4. */
 AKICAST_API int akicast_connect(akicast_ctx *ctx, const char *host, uint16_t port);
 
 AKICAST_API void akicast_disconnect(akicast_ctx *ctx);
@@ -79,12 +79,12 @@ AKICAST_API void akicast_disconnect(akicast_ctx *ctx);
 AKICAST_API int akicast_push_pcm(akicast_ctx *ctx, const int16_t *interleaved,
                                  size_t frames);
 
-/** Counters accumulate over the context's lifetime. Returns 0, or -1 for NULL arguments. */
+/** Counters are lifetime totals. Returns 0, or -1 for NULL arguments. */
 AKICAST_API int akicast_get_stats(const akicast_ctx *ctx, akicast_stats *out);
 
-/** Queue a volume change for the current or next connection. Values are clamped to 0–100. */
+/** Clamped to 0–100 and queued for the current or next connection. */
 AKICAST_API void akicast_set_volume(akicast_ctx *ctx, int volume_0_100);
-/** Latest receiver-reported volume (0–100), or -1 if not available. Does not block. */
+/** Nonblocking. Returns receiver-reported volume (0–100), or -1 if unknown. */
 AKICAST_API int akicast_get_volume(const akicast_ctx *ctx);
 AKICAST_API void akicast_set_latency_mode(akicast_ctx *ctx, int mode);
 

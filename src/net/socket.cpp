@@ -126,6 +126,21 @@ int select_readable(sock_t s, int timeout_ms)
     return select(static_cast<int>(s) + 1, &rfds, nullptr, nullptr, &tv);
 }
 
+std::string socket_ip(sock_t fd, bool peer)
+{
+    if (!valid(fd))
+        return {};
+    sockaddr_in address{};
+    auto *addr = reinterpret_cast<sockaddr *>(&address);
+    socklen_t len = sizeof(address);
+    const int rc = peer ? ::getpeername(fd, addr, &len) : ::getsockname(fd, addr, &len);
+    char host[INET_ADDRSTRLEN];
+    if (rc != 0 || address.sin_family != AF_INET ||
+        !inet_ntop(AF_INET, &address.sin_addr, host, sizeof(host)))
+        return {};
+    return host;
+}
+
 }
 
 TcpSocket::TcpSocket() { net_init(); }
@@ -150,7 +165,7 @@ bool TcpSocket::connect(const std::string &host, uint16_t port, int timeout_ms)
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
 
     addrinfo hints{};
-    hints.ai_family = AF_UNSPEC;
+    hints.ai_family = AF_INET;
     hints.ai_socktype = SOCK_STREAM;
 
     addrinfo *res = nullptr;
@@ -225,17 +240,13 @@ Bytes TcpSocket::recv_some(size_t max_bytes, int timeout_ms)
 
 std::string TcpSocket::local_ip() const
 {
-    if (!valid(fd_))
-        return "0.0.0.0";
-    sockaddr_storage ss{};
-    socklen_t len = sizeof(ss);
-    if (getsockname(fd_, reinterpret_cast<sockaddr *>(&ss), &len) != 0)
-        return "0.0.0.0";
-    char host[NI_MAXHOST];
-    if (getnameinfo(reinterpret_cast<sockaddr *>(&ss), len, host, sizeof(host), nullptr, 0,
-                    NI_NUMERICHOST) != 0)
-        return "0.0.0.0";
-    return host;
+    const std::string ip = socket_ip(fd_, false);
+    return ip.empty() ? "0.0.0.0" : ip;
+}
+
+std::string TcpSocket::peer_ip() const
+{
+    return socket_ip(fd_, true);
 }
 
 UdpSocket::UdpSocket() { net_init(); }

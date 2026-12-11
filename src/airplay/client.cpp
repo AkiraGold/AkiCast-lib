@@ -14,6 +14,7 @@
 #include <openssl/rand.h>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cstdint>
 #include <climits>
@@ -197,13 +198,17 @@ int Client::connect(const std::string &host, uint16_t port)
         return -1;
     disconnect();
     reset_session();
-    host_ = host;
-    port_ = port;
     load_or_create_ed25519();
     connect_deadline_ =
         std::chrono::steady_clock::now() + std::chrono::milliseconds(connect_timeout_ms_);
     if (!rtsp_.connect(host, port, std::max(1, connect_remaining_ms()))) {
         last_error_ = connect_remaining_ms() <= 0 ? "TCP connect timed out" : "TCP connect failed";
+        return -2;
+    }
+    receiver_ip_ = rtsp_.peer_ip();
+    if (receiver_ip_.empty()) {
+        rtsp_.close();
+        last_error_ = "could not determine receiver IPv4 address";
         return -2;
     }
     state_ = RtspState::AuthSetup;
@@ -766,7 +771,7 @@ bool Client::send_set_peers()
 {
     const std::string uri =
         "rtsp://" + client_local_ip() + "/" + std::to_string(announce_session_id_);
-    Bytes body = homekit::bplist_create_set_peers(str_bytes(host_), str_bytes(client_local_ip()));
+    Bytes body = homekit::bplist_create_set_peers(str_bytes(receiver_ip_), str_bytes(client_local_ip()));
     std::ostringstream req;
     req << "SETPEERS " << uri << " RTSP/1.0\r\n";
     req << "CSeq: " << cseq_++ << "\r\n";
@@ -821,7 +826,7 @@ bool Client::send_setup2()
 bool Client::send_record()
 {
     if (event_port_ > 0 && credentials_) {
-        event_.connect(host_, event_port_, std::max(1, connect_remaining_ms()));
+        event_.connect(receiver_ip_, event_port_, std::max(1, connect_remaining_ms()));
     }
     const std::string uri =
         "rtsp://" + client_local_ip() + "/" + std::to_string(announce_session_id_);
@@ -1305,7 +1310,7 @@ void Client::handle_retransmit_request(uint16_t first_seq, uint16_t count)
             }
             bytes_append(out, history_[slot]);
         }
-        control_.send_to(out, host_, remote_control_port_);
+        control_.send_to(out, receiver_ip_, remote_control_port_);
         ++stat_resent_;
     }
 }
@@ -1345,13 +1350,13 @@ void Client::timing_loop()
     }
 }
 
-Bytes Client::encode_pcm_to_alac(const int16_t *pcm) const
+void Client::encode_pcm_to_alac(const int16_t *pcm, Bytes &out) const
 {
     const int bsize = 352;
     const int frames = 352;
-    Bytes out(352 * 2 * 2 + 8, 0);
+    out.resize(352 * 2 * 2 + 8);
     uint8_t *p = out.data();
-    std::vector<uint32_t> input(352);
+    std::array<uint32_t, 352> input;
     for (int i = 0; i < 352; ++i) {
         const uint16_t l = static_cast<uint16_t>(pcm[i * 2]);
         const uint16_t r = static_cast<uint16_t>(pcm[i * 2 + 1]);
@@ -1388,7 +1393,6 @@ Bytes Client::encode_pcm_to_alac(const int16_t *pcm) const
     p[pindex - 1] |= 1;
     p[pindex++] = static_cast<uint8_t>((7 >> 1) << 6);
     out.resize(static_cast<size_t>(pindex));
-    return out;
 }
 
 void Client::send_rtp_packet(const int16_t *pcm)
@@ -1402,7 +1406,8 @@ void Client::send_rtp_packet(const int16_t *pcm)
         anchor_rtp_ = rtp_ts_;
         anchor_set_ = true;
     }
-    Bytes header(12, 0);
+    rtp_packet_.resize(12);
+    auto *header = rtp_packet_.data();
     const uint16_t flags = (rtp_seq_ == 0) ? 0x80e0 : 0x8060;
     header[0] = static_cast<uint8_t>((flags >> 8) & 0xff);
     header[1] = static_cast<uint8_t>(flags & 0xff);
@@ -1418,23 +1423,20 @@ void Client::send_rtp_packet(const int16_t *pcm)
     header[10] = static_cast<uint8_t>((ssrc >> 8) & 0xff);
     header[11] = static_cast<uint8_t>(ssrc & 0xff);
 
-    Bytes payload = encode_pcm_to_alac(pcm);
-    if (payload.empty())
-        return;
+    encode_pcm_to_alac(pcm, alac_frame_);
+    const Bytes *payload = &alac_frame_;
     if (credentials_) {
-        Bytes aad = bytes_slice(header, 4, 8);
-        Bytes encrypted = credentials_->encrypt_audio(payload, &aad, rtp_seq_);
-        if (!encrypted.empty())
-            payload = std::move(encrypted);
+        if (!credentials_->encrypt_audio(alac_frame_, {header + 4, 8}, rtp_seq_, encrypted_frame_))
+            return;
+        payload = &encrypted_frame_;
     }
-    Bytes packet = header;
-    bytes_append(packet, payload);
-    audio_.send_to(packet, host_, audio_port_);
+    bytes_append(rtp_packet_, *payload);
+    audio_.send_to(rtp_packet_, receiver_ip_, audio_port_);
     {
         std::lock_guard lock(history_mu_);
         if (history_.size() == kHistory) {
             const size_t slot = rtp_seq_ % kHistory;
-            history_[slot] = packet;
+            history_[slot] = rtp_packet_;
             history_seq_[slot] = static_cast<int32_t>(rtp_seq_);
         }
     }
@@ -1472,7 +1474,7 @@ void Client::send_control_sync()
     packet[17] = static_cast<uint8_t>((rtp_now >> 16) & 0xff);
     packet[18] = static_cast<uint8_t>((rtp_now >> 8) & 0xff);
     packet[19] = static_cast<uint8_t>(rtp_now & 0xff);
-    control_.send_to(packet, host_, remote_control_port_);
+    control_.send_to(packet, receiver_ip_, remote_control_port_);
 }
 
 }

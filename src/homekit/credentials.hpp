@@ -2,7 +2,11 @@
 
 #include "bytes.hpp"
 
+#include <openssl/evp.h>
+
 #include <cstdint>
+#include <memory>
+#include <span>
 #include <string>
 
 namespace akicast::homekit {
@@ -17,9 +21,9 @@ public:
 
     Bytes encrypt(const Bytes &message);
     Bytes decrypt(const Bytes &message);
-    Bytes encrypt_audio(const Bytes &audio, const Bytes *aad, uint64_t nonce);
+    bool encrypt_audio(const Bytes &audio, std::span<const uint8_t> aad, uint64_t nonce, Bytes &out);
 
-    void set_write_key(const Bytes &key) { write_key_ = key; }
+    void set_write_key(const Bytes &key);
     void set_read_key(const Bytes &key) { read_key_ = key; }
     const Bytes &write_key() const { return write_key_; }
     const Bytes &read_key() const { return read_key_; }
@@ -40,6 +44,8 @@ private:
     uint64_t decrypt_count_ = 0;
     Bytes write_key_;
     Bytes read_key_;
+    std::unique_ptr<EVP_CIPHER_CTX, decltype(&EVP_CIPHER_CTX_free)> audio_cipher_{nullptr,
+                                                                               EVP_CIPHER_CTX_free};
 };
 
 }
