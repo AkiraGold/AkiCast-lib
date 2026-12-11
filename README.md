@@ -1,50 +1,89 @@
-# AkiCast lib
+# AkiCast-lib
 
-Qt-free C++20 AirPlay 2 sender core with a C ABI. Hosts push PCM; the library owns protocol, encrypt, and RTP.
+Qt-free AirPlay 2 sender library. Hosts push interleaved PCM; the library owns pairing, RTSP, encryption, and paced ALAC/RTP.
 
-**Status:** crypto/homekit + RTSP/RTP client wired through the C ABI. `akicast_connect` runs a blocking handshake (pair-setup / pair-verify / SETUP / RECORD). `akicast_push_pcm` drains 352-frame ALAC RTP packets.
+Part of the Aki* lineup (AkiCast, AkiDash, …). The Windows Qt app lives separately; this repo is the reusable C ABI core.
 
-## Layout
+## What it does
 
-```
-include/akicast.h     C ABI
-src/airplay/          RTSP + RTP client
-src/homekit/          pairing, bplist, credentials
-src/crypto/           ed25519 / x25519
-src/net/              BSD TCP/UDP
-tools/sine_cli.cpp    440 Hz smoke (needs a reachable receiver for connect)
-```
+- Blocking AirPlay 2 handshake (transient pair-setup, encrypted SETUP / SETPEERS / RECORD)
+- Paced ALAC/RTP streaming at 44.1 kHz stereo s16le (352-frame packets)
+- Latency modes from ~2 s down to gaming tiers (~50–100 ms)
+- Timing thread (NTP), control-port retransmit replies, RTSP keep-alive
+- Volume via `SET_PARAMETER`
+- Smoke tool: `akicast_sine` (sine tone against a real receiver)
 
-## Build
+## Stack
 
-Portable CMake is vendored under `tools/cmake/`. OpenSSL 3 via Homebrew:
+- **Language:** C++20 core, C ABI (`include/akicast.h`)
+- **Build:** CMake 3.19+
+- **Crypto:** OpenSSL 3 (ChaCha20-Poly1305, Ed25519, X25519, SRP-6a)
+- **Net:** BSD sockets (POSIX; Windows not ported yet)
+
+## Setup
+
+Needs:
+
+- CMake ≥ 3.19
+- OpenSSL 3
+- A reachable AirPlay 2 receiver for a live smoke test (Apple TV / HomePod / …)
 
 ```bash
-./tools/cmake/cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+git clone https://github.com/AkiraGold/AkiCast-lib.git
+cd AkiCast-lib
+
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
   -DOPENSSL_ROOT_DIR=/opt/homebrew/opt/openssl@3
-./tools/cmake/cmake --build build -j
+cmake --build build -j
+
 ./build/akicast_crypto_smoke
+./build/akicast_bplist_test
+./build/akicast_sine --host <receiver> --port 7000 --seconds 10 --latency low
 ```
 
-## Still open / shortcuts
+On macOS, Homebrew OpenSSL is typical (`/opt/homebrew/opt/openssl@3` or `/usr/local/opt/openssl@3`). A portable CMake tarball can be dropped under `tools/cmake/` (gitignored); system `cmake` works fine.
 
-- No heartbeat or volume-poll timers (send from host if needed)
-- No background I/O thread — handshake blocks; timing replies polled on push
-- FairPlay key path mostly unused (transient pair-setup is the default)
-- Windows sockets not ported yet (POSIX only)
-
-## API
+PCM contract: interleaved s16le, 2 channels, 44100 Hz. Capture and UI stay in the host.
 
 ```c
 akicast_ctx *akicast_create(const akicast_config *);
 int  akicast_connect(akicast_ctx *, const char *host, uint16_t port);
 int  akicast_push_pcm(akicast_ctx *, const int16_t *interleaved, size_t frames);
-void akicast_set_volume(akicast_ctx *, int 0_100);
+void akicast_set_volume(akicast_ctx *, int volume_0_100);
 void akicast_set_latency_mode(akicast_ctx *, int mode);
 void akicast_disconnect(akicast_ctx *);
 void akicast_destroy(akicast_ctx *);
 ```
 
-PCM: s16le interleaved stereo @ 44100 Hz. Capture/UI stay in the host.
+Set `AKICAST_DEBUG=1` for handshake / underrun / retransmit logs.
 
-Reference implementation (Qt app): sibling `AkiCast` under `Code/CPP`.
+## Scripts
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j
+
+./build/akicast_crypto_smoke
+./build/akicast_bplist_test
+./build/akicast_sine --host 10.0.0.13 --port 7000 --seconds 10 --latency low
+```
+
+CMake options: `AKICAST_BUILD_TOOLS`, `AKICAST_BUILD_TESTS`, `AKICAST_BUILD_SHARED`.
+
+## Layout
+
+```text
+include/akicast.h     C ABI
+src/airplay/          RTSP + RTP client
+src/homekit/          pairing, bplist, credentials
+src/crypto/           ed25519 / x25519
+src/net/              BSD TCP/UDP
+src/context.*         ring buffer + paced sender thread
+tools/sine_cli.cpp    440 Hz smoke CLI
+tests/                crypto + bplist smoke tests
+CMakeLists.txt
+```
+
+## License
+
+All rights reserved.
