@@ -160,4 +160,4 @@ Bytes hkdf(const std::string &hash_alg, const Bytes &salt, const Bytes &ikm,
     return output;
 }
 
-} /* namespace akicast::homekit */
+}

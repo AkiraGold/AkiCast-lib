@@ -54,4 +54,4 @@ Bytes maybe_hex_key(const Bytes &in, size_t expected_raw)
     return in;
 }
 
-} /* namespace akicast::homekit */
+}

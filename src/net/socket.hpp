@@ -7,6 +7,14 @@
 
 namespace akicast::net {
 
+#ifdef _WIN32
+using sock_t = uintptr_t;
+constexpr sock_t kInvalidSock = ~static_cast<sock_t>(0);
+#else
+using sock_t = int;
+constexpr sock_t kInvalidSock = -1;
+#endif
+
 class TcpSocket {
 public:
     TcpSocket();
@@ -17,7 +25,7 @@ public:
 
     bool connect(const std::string &host, uint16_t port);
     void close();
-    bool is_open() const { return fd_ >= 0; }
+    bool is_open() const { return fd_ != kInvalidSock; }
 
     bool send_all(const Bytes &data);
     Bytes recv_some(size_t max_bytes, int timeout_ms = 5000);
@@ -25,7 +33,7 @@ public:
     std::string local_ip() const;
 
 private:
-    int fd_ = -1;
+    sock_t fd_ = kInvalidSock;
 };
 
 class UdpSocket {
@@ -38,14 +46,14 @@ public:
 
     bool bind(uint16_t port = 0);
     void close();
-    bool is_open() const { return fd_ >= 0; }
+    bool is_open() const { return fd_ != kInvalidSock; }
     uint16_t local_port() const;
 
     bool send_to(const Bytes &data, const std::string &host, uint16_t port);
     Bytes recv_from(size_t max_bytes, std::string *from_host, uint16_t *from_port, int timeout_ms = 1000);
 
 private:
-    int fd_ = -1;
+    sock_t fd_ = kInvalidSock;
 };
 
-} /* namespace akicast::net */
+}

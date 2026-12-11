@@ -17,4 +17,4 @@ Bytes atv_ed25519_public_key(const Bytes &ed25519_private_key);
 Bytes atv_pair_verify_aes_key(const Bytes &shared_secret);
 Bytes atv_pair_verify_aes_iv(const Bytes &shared_secret);
 
-} /* namespace akicast::homekit */
+}

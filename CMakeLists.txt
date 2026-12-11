@@ -44,6 +44,10 @@ target_include_directories(akicast
 find_package(Threads REQUIRED)
 target_link_libraries(akicast PUBLIC OpenSSL::SSL OpenSSL::Crypto Threads::Threads)
 
+if(WIN32)
+    target_link_libraries(akicast PRIVATE ws2_32 winmm)
+endif()
+
 if(AKICAST_BUILD_SHARED)
     target_compile_definitions(akicast PRIVATE AKICAST_BUILD_SHARED AKICAST_EXPORTS)
     target_compile_definitions(akicast PUBLIC AKICAST_BUILD_SHARED)

@@ -12,4 +12,4 @@ uint16_t unpack_u16_le(const Bytes &data);
 Bytes pack_u64_le(uint64_t value);
 uint64_t unpack_u64_le(const Bytes &data);
 
-} /* namespace akicast::homekit */
+}

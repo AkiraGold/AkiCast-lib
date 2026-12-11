@@ -33,4 +33,4 @@ uint64_t unpack_u64_le(const Bytes &data)
     return v;
 }
 
-} /* namespace akicast::homekit */
+}

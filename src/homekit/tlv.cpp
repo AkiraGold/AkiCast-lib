@@ -60,4 +60,4 @@ std::map<uint8_t, Bytes> tlv_decode(const Bytes &data)
     return objects;
 }
 
-} /* namespace akicast::homekit */
+}

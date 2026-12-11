@@ -16,4 +16,4 @@ Bytes verify_and_decrypt(const Bytes &cipher, const Bytes &mac, const Bytes *aad
 Bytes hkdf(const std::string &hash_alg, const Bytes &salt, const Bytes &ikm,
            const Bytes &info, int size);
 
-} /* namespace akicast::homekit */
+}

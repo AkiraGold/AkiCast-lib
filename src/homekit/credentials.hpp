@@ -42,4 +42,4 @@ private:
     Bytes read_key_;
 };
 
-} /* namespace akicast::homekit */
+}

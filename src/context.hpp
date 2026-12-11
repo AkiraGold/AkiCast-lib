@@ -72,4 +72,4 @@ private:
     std::unique_ptr<airplay::Client> client_;
 };
 
-} /* namespace akicast */
+}

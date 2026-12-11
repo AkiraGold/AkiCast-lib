@@ -17,4 +17,4 @@ Bytes bplist_create_set_peers(const Bytes &receiver_ip, const Bytes &local_ip);
 Bytes bplist_create_setup_ap2_2(uint16_t control_port, const Bytes &shk, uint64_t stream_connection_id,
                                 uint32_t latency_min_frames = 11025, uint32_t latency_max_frames = 88200);
 
-} /* namespace akicast::homekit */
+}

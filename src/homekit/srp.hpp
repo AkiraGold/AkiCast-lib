@@ -32,4 +32,4 @@ private:
     Impl *impl_;
 };
 
-} /* namespace akicast::homekit */
+}

@@ -129,4 +129,4 @@ bool ed25519_verify(const Bytes &message, const Bytes &signature, const Bytes &p
     return ok == 1;
 }
 
-} /* namespace akicast::crypto */
+}

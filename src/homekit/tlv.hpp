@@ -29,4 +29,4 @@ Bytes tlv_encode(uint8_t type, const Bytes &data,
                  const std::vector<std::pair<uint8_t, Bytes>> &extra = {});
 std::map<uint8_t, Bytes> tlv_decode(const Bytes &data);
 
-} /* namespace akicast::homekit */
+}

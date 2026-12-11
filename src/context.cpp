@@ -7,6 +7,17 @@
 #include <cstring>
 #include <vector>
 
+#ifdef _WIN32
+#  ifndef WIN32_LEAN_AND_MEAN
+#    define WIN32_LEAN_AND_MEAN
+#  endif
+#  ifndef NOMINMAX
+#    define NOMINMAX
+#  endif
+#  include <windows.h>
+#  include <timeapi.h>
+#endif
+
 namespace akicast {
 
 uint32_t latency_frames_for_mode(int mode)
@@ -116,6 +127,13 @@ void Context::stop_sender()
 
 void Context::sender_loop()
 {
+#ifdef _WIN32
+    /* default ~15.6ms timer tick would wreck 8ms packet pacing */
+    struct TimerRes {
+        TimerRes() { timeBeginPeriod(1); }
+        ~TimerRes() { timeEndPeriod(1); }
+    } timer_res;
+#endif
     using clock = std::chrono::steady_clock;
     using ns = std::chrono::nanoseconds;
 
@@ -221,4 +239,4 @@ void Context::set_latency_mode(int mode)
         client_->set_latency_mode(mode);
 }
 
-} /* namespace akicast */
+}

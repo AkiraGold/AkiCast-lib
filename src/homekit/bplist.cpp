@@ -229,7 +229,7 @@ void append_plist_string(Bytes &out, const Bytes &str)
     bytes_append(out, str);
 }
 
-} /* namespace */
+}
 
 #include "homekit/bplist_extract.inc.cpp"
 
@@ -368,4 +368,4 @@ Bytes bplist_create_setup_ap2_2(uint16_t control_port, const Bytes &shk, uint64_
         PlistValue::map({{bytes_from_str("streams"), PlistValue::arr({PlistValue::map(std::move(stream))})}}));
 }
 
-} /* namespace akicast::homekit */
+}

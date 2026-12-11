@@ -112,4 +112,4 @@ Bytes x25519_shared_secret(const Bytes &our_private_key, const Bytes &peer_publi
     return shared;
 }
 
-} /* namespace akicast::crypto */
+}

@@ -79,4 +79,4 @@ inline std::string bytes_as_string(const Bytes &b)
     return std::string(reinterpret_cast<const char *>(b.data()), b.size());
 }
 
-} /* namespace akicast */
+}

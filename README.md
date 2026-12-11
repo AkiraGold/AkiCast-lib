@@ -18,7 +18,7 @@ Part of the Aki* lineup (AkiCast, AkiDash, …). The Windows Qt app lives separa
 - **Language:** C++20 core, C ABI (`include/akicast.h`)
 - **Build:** CMake 3.19+
 - **Crypto:** OpenSSL 3 (ChaCha20-Poly1305, Ed25519, X25519, SRP-6a)
-- **Net:** BSD sockets (POSIX; Windows not ported yet)
+- **Net:** BSD sockets / Winsock
 
 ## Setup
 
@@ -42,6 +42,8 @@ cmake --build build -j
 ```
 
 On macOS, Homebrew OpenSSL is typical (`/opt/homebrew/opt/openssl@3` or `/usr/local/opt/openssl@3`). A portable CMake tarball can be dropped under `tools/cmake/` (gitignored); system `cmake` works fine.
+
+On Windows, build with vcpkg OpenSSL and allow inbound UDP for your host executable through Windows Firewall. Without this, streaming stalls with an RTSP timeout. See [docs/WINDOWS.md](docs/WINDOWS.md).
 
 PCM contract: interleaved s16le, 2 channels, 44100 Hz. Capture and UI stay in the host.
 

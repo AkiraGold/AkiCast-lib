@@ -110,4 +110,4 @@ Bytes atv_encrypt_signature(const Bytes &shared_secret, const Bytes &device_data
     return encrypted;
 }
 
-} /* namespace akicast::homekit */
+}

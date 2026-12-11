@@ -295,4 +295,4 @@ Bytes SrpClient::compute_K() const
     return K_;
 }
 
-} /* namespace akicast::homekit */
+}

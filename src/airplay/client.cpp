@@ -113,7 +113,7 @@ std::string header_ci_get(const std::map<std::string, std::string> &h, const cha
     return {};
 }
 
-} /* namespace */
+}
 
 Client::Client()
 {
@@ -164,7 +164,11 @@ void Client::reset_session()
 
 void Client::load_or_create_ed25519()
 {
+#ifdef _WIN32
+    const char *home = std::getenv("USERPROFILE");
+#else
     const char *home = std::getenv("HOME");
+#endif
     std::string path = home ? (std::string(home) + "/.akicast_ed25519") : ".akicast_ed25519";
     std::ifstream in(path, std::ios::binary);
     Bytes key(32);
@@ -1455,4 +1459,4 @@ void Client::send_control_sync()
     control_.send_to(packet, host_, remote_control_port_);
 }
 
-} /* namespace akicast::airplay */
+}

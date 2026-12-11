@@ -1,19 +1,89 @@
 #include "net/socket.hpp"
 
-#include <arpa/inet.h>
-#include <fcntl.h>
-#include <netdb.h>
-#include <netinet/in.h>
-#include <sys/socket.h>
-#include <sys/types.h>
-#include <unistd.h>
+#ifdef _WIN32
+#  ifndef WIN32_LEAN_AND_MEAN
+#    define WIN32_LEAN_AND_MEAN
+#  endif
+#  ifndef NOMINMAX
+#    define NOMINMAX
+#  endif
+#  include <winsock2.h>
+#  include <ws2tcpip.h>
+#else
+#  include <arpa/inet.h>
+#  include <netdb.h>
+#  include <netinet/in.h>
+#  include <sys/socket.h>
+#  include <sys/types.h>
+#  include <unistd.h>
+#endif
 
 #include <cerrno>
+#include <cstddef>
+#include <cstdlib>
 #include <cstring>
+#include <mutex>
 
 namespace akicast::net {
 
-TcpSocket::TcpSocket() = default;
+namespace {
+
+#ifdef _WIN32
+using io_t = int;
+constexpr int kSendFlags = 0;
+
+void net_init()
+{
+    static std::once_flag once;
+    std::call_once(once, [] {
+        WSADATA wsa;
+        WSAStartup(MAKEWORD(2, 2), &wsa);
+    });
+}
+
+void close_sock(sock_t s) { ::closesocket(static_cast<SOCKET>(s)); }
+bool transient_error()
+{
+    const int e = WSAGetLastError();
+    return e == WSAEINTR || e == WSAEWOULDBLOCK;
+}
+#else
+using io_t = ssize_t;
+#  ifdef MSG_NOSIGNAL
+constexpr int kSendFlags = MSG_NOSIGNAL;
+#  else
+constexpr int kSendFlags = 0;
+#  endif
+
+void net_init() {}
+void close_sock(sock_t s) { ::close(s); }
+bool transient_error() { return errno == EINTR || errno == EAGAIN; }
+#endif
+
+bool valid(sock_t s) { return s != kInvalidSock; }
+
+void suppress_sigpipe([[maybe_unused]] sock_t s)
+{
+#ifdef SO_NOSIGPIPE
+    const int on = 1;
+    setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof(on));
+#endif
+}
+
+int select_readable(sock_t s, int timeout_ms)
+{
+    fd_set rfds;
+    FD_ZERO(&rfds);
+    FD_SET(s, &rfds);
+    timeval tv{};
+    tv.tv_sec = timeout_ms / 1000;
+    tv.tv_usec = (timeout_ms % 1000) * 1000;
+    return select(static_cast<int>(s) + 1, &rfds, nullptr, nullptr, &tv);
+}
+
+}
+
+TcpSocket::TcpSocket() { net_init(); }
 
 TcpSocket::~TcpSocket()
 {
@@ -22,9 +92,9 @@ TcpSocket::~TcpSocket()
 
 void TcpSocket::close()
 {
-    if (fd_ >= 0) {
-        ::close(fd_);
-        fd_ = -1;
+    if (valid(fd_)) {
+        close_sock(fd_);
+        fd_ = kInvalidSock;
     }
 }
 
@@ -41,31 +111,33 @@ bool TcpSocket::connect(const std::string &host, uint16_t port)
     if (getaddrinfo(host.c_str(), port_str.c_str(), &hints, &res) != 0 || !res)
         return false;
 
-    int fd = -1;
+    sock_t fd = kInvalidSock;
     for (addrinfo *p = res; p; p = p->ai_next) {
-        fd = ::socket(p->ai_family, p->ai_socktype, p->ai_protocol);
-        if (fd < 0)
+        fd = static_cast<sock_t>(::socket(p->ai_family, p->ai_socktype, p->ai_protocol));
+        if (!valid(fd))
             continue;
-        if (::connect(fd, p->ai_addr, p->ai_addrlen) == 0)
+        if (::connect(fd, p->ai_addr, static_cast<int>(p->ai_addrlen)) == 0)
             break;
-        ::close(fd);
-        fd = -1;
+        close_sock(fd);
+        fd = kInvalidSock;
     }
     freeaddrinfo(res);
 
-    if (fd < 0)
+    if (!valid(fd))
         return false;
+    suppress_sigpipe(fd);
     fd_ = fd;
     return true;
 }
 
 bool TcpSocket::send_all(const Bytes &data)
 {
-    if (fd_ < 0)
+    if (!valid(fd_))
         return false;
     size_t sent = 0;
     while (sent < data.size()) {
-        const ssize_t n = ::send(fd_, data.data() + sent, data.size() - sent, 0);
+        const io_t n = ::send(fd_, reinterpret_cast<const char *>(data.data()) + sent,
+                              static_cast<int>(data.size() - sent), kSendFlags);
         if (n <= 0)
             return false;
         sent += static_cast<size_t>(n);
@@ -75,25 +147,17 @@ bool TcpSocket::send_all(const Bytes &data)
 
 Bytes TcpSocket::recv_some(size_t max_bytes, int timeout_ms)
 {
-    if (fd_ < 0)
+    if (!valid(fd_))
         return {};
 
-    fd_set rfds;
-    FD_ZERO(&rfds);
-    FD_SET(fd_, &rfds);
-    timeval tv{};
-    tv.tv_sec = timeout_ms / 1000;
-    tv.tv_usec = (timeout_ms % 1000) * 1000;
-
-    const int ready = select(fd_ + 1, &rfds, nullptr, nullptr, &tv);
-    if (ready <= 0)
+    if (select_readable(fd_, timeout_ms) <= 0)
         return {};
 
     Bytes buf(max_bytes, 0);
-    const ssize_t n = ::recv(fd_, buf.data(), max_bytes, 0);
+    const io_t n = ::recv(fd_, reinterpret_cast<char *>(buf.data()), static_cast<int>(max_bytes), 0);
     if (n <= 0) {
         /* peer closed / hard error: close so callers can tell this apart from a timeout */
-        if (n == 0 || (errno != EINTR && errno != EAGAIN))
+        if (n == 0 || !transient_error())
             close();
         return {};
     }
@@ -103,7 +167,7 @@ Bytes TcpSocket::recv_some(size_t max_bytes, int timeout_ms)
 
 std::string TcpSocket::local_ip() const
 {
-    if (fd_ < 0)
+    if (!valid(fd_))
         return "0.0.0.0";
     sockaddr_storage ss{};
     socklen_t len = sizeof(ss);
@@ -116,7 +180,7 @@ std::string TcpSocket::local_ip() const
     return host;
 }
 
-UdpSocket::UdpSocket() = default;
+UdpSocket::UdpSocket() { net_init(); }
 
 UdpSocket::~UdpSocket()
 {
@@ -125,17 +189,17 @@ UdpSocket::~UdpSocket()
 
 void UdpSocket::close()
 {
-    if (fd_ >= 0) {
-        ::close(fd_);
-        fd_ = -1;
+    if (valid(fd_)) {
+        close_sock(fd_);
+        fd_ = kInvalidSock;
     }
 }
 
 bool UdpSocket::bind(uint16_t port)
 {
     close();
-    fd_ = ::socket(AF_INET, SOCK_DGRAM, 0);
-    if (fd_ < 0)
+    fd_ = static_cast<sock_t>(::socket(AF_INET, SOCK_DGRAM, 0));
+    if (!valid(fd_))
         return false;
 
     sockaddr_in addr{};
@@ -151,7 +215,7 @@ bool UdpSocket::bind(uint16_t port)
 
 uint16_t UdpSocket::local_port() const
 {
-    if (fd_ < 0)
+    if (!valid(fd_))
         return 0;
     sockaddr_in addr{};
     socklen_t len = sizeof(addr);
@@ -162,16 +226,17 @@ uint16_t UdpSocket::local_port() const
 
 bool UdpSocket::send_to(const Bytes &data, const std::string &host, uint16_t port)
 {
-    if (fd_ < 0)
+    if (!valid(fd_))
         return false;
 
     sockaddr_in fast{};
     fast.sin_family = AF_INET;
     fast.sin_port = htons(port);
     if (inet_pton(AF_INET, host.c_str(), &fast.sin_addr) == 1) {
-        const ssize_t n =
-            ::sendto(fd_, data.data(), data.size(), 0, reinterpret_cast<sockaddr *>(&fast), sizeof(fast));
-        return n == static_cast<ssize_t>(data.size());
+        const io_t n = ::sendto(fd_, reinterpret_cast<const char *>(data.data()),
+                                static_cast<int>(data.size()), 0,
+                                reinterpret_cast<sockaddr *>(&fast), sizeof(fast));
+        return n == static_cast<io_t>(data.size());
     }
 
     addrinfo hints{};
@@ -182,29 +247,26 @@ bool UdpSocket::send_to(const Bytes &data, const std::string &host, uint16_t por
     if (getaddrinfo(host.c_str(), port_str.c_str(), &hints, &res) != 0 || !res)
         return false;
 
-    const ssize_t n = ::sendto(fd_, data.data(), data.size(), 0, res->ai_addr, res->ai_addrlen);
+    const io_t n = ::sendto(fd_, reinterpret_cast<const char *>(data.data()),
+                            static_cast<int>(data.size()), 0, res->ai_addr,
+                            static_cast<int>(res->ai_addrlen));
     freeaddrinfo(res);
-    return n == static_cast<ssize_t>(data.size());
+    return n == static_cast<io_t>(data.size());
 }
 
 Bytes UdpSocket::recv_from(size_t max_bytes, std::string *from_host, uint16_t *from_port, int timeout_ms)
 {
-    if (fd_ < 0)
+    if (!valid(fd_))
         return {};
 
-    fd_set rfds;
-    FD_ZERO(&rfds);
-    FD_SET(fd_, &rfds);
-    timeval tv{};
-    tv.tv_sec = timeout_ms / 1000;
-    tv.tv_usec = (timeout_ms % 1000) * 1000;
-    if (select(fd_ + 1, &rfds, nullptr, nullptr, &tv) <= 0)
+    if (select_readable(fd_, timeout_ms) <= 0)
         return {};
 
     Bytes buf(max_bytes, 0);
     sockaddr_storage ss{};
     socklen_t slen = sizeof(ss);
-    const ssize_t n = ::recvfrom(fd_, buf.data(), max_bytes, 0, reinterpret_cast<sockaddr *>(&ss), &slen);
+    const io_t n = ::recvfrom(fd_, reinterpret_cast<char *>(buf.data()), static_cast<int>(max_bytes), 0,
+                              reinterpret_cast<sockaddr *>(&ss), &slen);
     if (n <= 0)
         return {};
     buf.resize(static_cast<size_t>(n));
@@ -221,4 +283,4 @@ Bytes UdpSocket::recv_from(size_t max_bytes, std::string *from_host, uint16_t *f
     return buf;
 }
 
-} /* namespace akicast::net */
+}

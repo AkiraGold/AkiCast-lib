@@ -120,4 +120,4 @@ Bytes Credentials::encrypt_audio(const Bytes &audio, const Bytes *aad, uint64_t 
     return result;
 }
 
-} /* namespace akicast::homekit */
+}

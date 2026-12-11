@@ -181,4 +181,4 @@ private:
     uint32_t target_latency_frames_ = 88200;
 };
 
-} /* namespace akicast::airplay */
+}
