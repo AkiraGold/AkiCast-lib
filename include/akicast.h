@@ -1,0 +1,74 @@
+#ifndef AKICAST_H
+#define AKICAST_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#if defined(_WIN32) && defined(AKICAST_BUILD_SHARED)
+#  ifdef AKICAST_EXPORTS
+#    define AKICAST_API __declspec(dllexport)
+#  else
+#    define AKICAST_API __declspec(dllimport)
+#  endif
+#else
+#  define AKICAST_API
+#endif
+
+typedef struct akicast_ctx akicast_ctx;
+
+typedef enum akicast_event {
+    AKICAST_EVENT_CONNECTED = 1,
+    AKICAST_EVENT_DISCONNECTED = 2,
+    AKICAST_EVENT_PAIRING_REQUIRED = 3,
+    AKICAST_EVENT_ERROR = 4
+} akicast_event;
+
+typedef enum akicast_latency_mode {
+    AKICAST_LATENCY_NORMAL = 0,       /* ~2000 ms */
+    AKICAST_LATENCY_LOW = 1,          /* ~250 ms */
+    AKICAST_LATENCY_GAMING = 2,       /* ~100 ms */
+    AKICAST_LATENCY_GAMING_ULTRA = 3, /* ~68 ms */
+    AKICAST_LATENCY_GAMING_EXTREME = 4, /* ~59 ms */
+    AKICAST_LATENCY_GAMING_TURBO = 5  /* ~54 ms experimental */
+} akicast_latency_mode;
+
+typedef void (*akicast_event_fn)(akicast_ctx *ctx, akicast_event event,
+                                 int code, const char *message, void *user);
+
+typedef struct akicast_config {
+    uint32_t sample_rate;   /* Hz; currently only 44100 */
+    uint16_t channels;      /* currently only 2 */
+    void *user;
+    akicast_event_fn on_event;
+} akicast_config;
+
+AKICAST_API void akicast_config_init(akicast_config *cfg);
+
+AKICAST_API akicast_ctx *akicast_create(const akicast_config *cfg);
+AKICAST_API void akicast_destroy(akicast_ctx *ctx);
+
+/** Blocking handshake. 0 = playing, negative = error. */
+AKICAST_API int akicast_connect(akicast_ctx *ctx, const char *host, uint16_t port);
+
+AKICAST_API void akicast_disconnect(akicast_ctx *ctx);
+
+/** Interleaved s16le PCM. frames = samples/channel. Returns frames accepted, or <0. */
+AKICAST_API int akicast_push_pcm(akicast_ctx *ctx, const int16_t *interleaved,
+                                 size_t frames);
+
+AKICAST_API void akicast_set_volume(akicast_ctx *ctx, int volume_0_100);
+AKICAST_API void akicast_set_latency_mode(akicast_ctx *ctx, int mode);
+
+AKICAST_API int akicast_is_connected(const akicast_ctx *ctx);
+
+AKICAST_API const char *akicast_version(void);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* AKICAST_H */

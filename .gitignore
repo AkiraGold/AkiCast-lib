@@ -1,0 +1,16 @@
+/build/
+/cmake-build-*/
+/tools/cmake/cmake-*/
+/tools/cmake/cmake.tgz
+/tools/cmake/cmake
+!/tools/cmake/.gitkeep
+/.vs/
+/.idea/
+*.user
+*.o
+*.a
+*.dylib
+*.so
+*.dll
+*.exe
+.DS_Store

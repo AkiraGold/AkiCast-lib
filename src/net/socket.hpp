@@ -1,0 +1,51 @@
+#pragma once
+
+#include "bytes.hpp"
+
+#include <cstdint>
+#include <string>
+
+namespace akicast::net {
+
+class TcpSocket {
+public:
+    TcpSocket();
+    ~TcpSocket();
+
+    TcpSocket(const TcpSocket &) = delete;
+    TcpSocket &operator=(const TcpSocket &) = delete;
+
+    bool connect(const std::string &host, uint16_t port);
+    void close();
+    bool is_open() const { return fd_ >= 0; }
+
+    bool send_all(const Bytes &data);
+    Bytes recv_some(size_t max_bytes, int timeout_ms = 5000);
+
+    std::string local_ip() const;
+
+private:
+    int fd_ = -1;
+};
+
+class UdpSocket {
+public:
+    UdpSocket();
+    ~UdpSocket();
+
+    UdpSocket(const UdpSocket &) = delete;
+    UdpSocket &operator=(const UdpSocket &) = delete;
+
+    bool bind(uint16_t port = 0);
+    void close();
+    bool is_open() const { return fd_ >= 0; }
+    uint16_t local_port() const;
+
+    bool send_to(const Bytes &data, const std::string &host, uint16_t port);
+    Bytes recv_from(size_t max_bytes, std::string *from_host, uint16_t *from_port, int timeout_ms = 1000);
+
+private:
+    int fd_ = -1;
+};
+
+} /* namespace akicast::net */
