@@ -37,6 +37,7 @@ public:
     int push_pcm(const int16_t *interleaved, size_t frames);
 
     void set_volume(int volume_0_100);
+    int volume() const { return is_connected() ? client_->volume() : -1; }
     void set_latency_mode(int mode);
 
     bool is_connected() const { return connected_.load(std::memory_order_acquire); }
@@ -54,7 +55,6 @@ private:
     std::mutex mu_;
     std::string host_;
     uint16_t port_ = 0;
-    int volume_ = 50;
     int latency_mode_ = AKICAST_LATENCY_NORMAL;
     uint32_t target_latency_frames_ = 88200;
 

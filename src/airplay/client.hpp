@@ -35,6 +35,7 @@ public:
     int send_pcm_frames(const int16_t *interleaved_352, size_t frames);
 
     void set_volume(int volume_0_100);
+    int volume() const { return connected_ ? reported_volume_.load() : -1; }
     void set_latency_mode(int mode);
     uint32_t target_latency_frames() const { return target_latency_frames_; }
 
@@ -75,7 +76,7 @@ private:
     bool send_raw(const Bytes &data);
     bool send_rtsp(const std::string &method, const std::string &uri,
                    const std::map<std::string, std::string> &headers = {},
-                   const Bytes &body = {});
+                   const Bytes &body = {}, int *request_cseq = nullptr);
     bool wait_response(Bytes &headers_out, Bytes &body_out, int timeout_ms);
     int connect_remaining_ms() const;
     void feed_recv(const Bytes &raw);
@@ -181,7 +182,8 @@ private:
     Bytes pending_headers_;
     int pending_body_len_ = 0;
 
-    int volume_ = 50;
+    std::atomic<int> requested_volume_{-1};
+    std::atomic<int> reported_volume_{-1};
     bool use_transient_pair_setup_ = true;
     bool low_latency_ = false;
     uint32_t target_latency_frames_ = 88200;

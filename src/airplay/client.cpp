@@ -1,4 +1,5 @@
 #include "airplay/client.hpp"
+#include "airplay/volume.hpp"
 
 #include "crypto/ed25519.hpp"
 #include "crypto/x25519.hpp"
@@ -234,6 +235,7 @@ int Client::connect(const std::string &host, uint16_t port)
 
 void Client::disconnect()
 {
+    stop_timing_thread();
     if (connected_ && !session_id_.empty() && rtsp_.is_open()) {
         const std::string uri =
             "rtsp://" + client_local_ip() + "/" + std::to_string(announce_session_id_);
@@ -242,7 +244,6 @@ void Client::disconnect()
     if (connected_)
         debug_log("retransmit stats: requests=%u resent=%u missed=%u", stat_resend_requests_.load(),
                   stat_resent_.load(), stat_resend_missed_.load());
-    stop_timing_thread();
     rtsp_.close();
     audio_.close();
     control_.close();
@@ -251,6 +252,7 @@ void Client::disconnect()
     credentials_.reset();
     srp_.reset();
     connected_ = false;
+    reported_volume_ = -1;
     state_ = RtspState::Closed;
 }
 
@@ -266,16 +268,7 @@ int Client::send_pcm_frames(const int16_t *interleaved_352, size_t frames)
 
 void Client::set_volume(int volume_0_100)
 {
-    volume_ = std::clamp(volume_0_100, 0, 100);
-    if (!connected_ || state_ != RtspState::Playing)
-        return;
-    const double attenuation =
-        (volume_ == 0) ? -144.0 : (-30.0) * (100.0 - static_cast<double>(volume_)) / 100.0;
-    char body[64];
-    std::snprintf(body, sizeof(body), "volume: %.6f\r\n", attenuation);
-    const std::string uri =
-        "rtsp://" + client_local_ip() + "/" + std::to_string(announce_session_id_);
-    send_rtsp("SET_PARAMETER", uri, {{"Content-Type", "text/parameters"}}, str_bytes(body));
+    requested_volume_ = std::clamp(volume_0_100, 0, 100);
 }
 
 void Client::set_latency_mode(int mode)
@@ -317,11 +310,14 @@ std::string Client::client_local_ip() const { return rtsp_.local_ip(); }
 bool Client::send_raw(const Bytes &data) { return rtsp_.send_all(data); }
 
 bool Client::send_rtsp(const std::string &method, const std::string &uri,
-                       const std::map<std::string, std::string> &headers, const Bytes &body)
+                       const std::map<std::string, std::string> &headers, const Bytes &body,
+                       int *request_cseq)
 {
     std::lock_guard<std::mutex> lock(rtsp_send_mu_);
     std::ostringstream req;
     req << method << " " << uri << " RTSP/1.0\r\n";
+    if (request_cseq)
+        *request_cseq = cseq_;
     req << "CSeq: " << cseq_++ << "\r\n";
     req << "User-Agent: AirPlay/409.16\r\n";
     req << "DACP-ID: 04F8191D99BEC6E9\r\n";
@@ -1225,10 +1221,6 @@ void Client::start_rtsp_thread()
 {
     if (rtsp_thread_.joinable())
         return;
-    rtsp_buffer_.clear();
-    encrypted_buffer_.clear();
-    pending_headers_.clear();
-    pending_body_len_ = 0;
     rtsp_thread_ = std::thread([this] { rtsp_loop(); });
 }
 
@@ -1236,11 +1228,32 @@ void Client::rtsp_loop()
 {
     using clock = std::chrono::steady_clock;
     auto last_keepalive = clock::now();
+    auto next_volume_poll = last_keepalive;
+    int volume_cseq = 0;
+    const std::string uri = "rtsp://" + client_local_ip() + "/" + std::to_string(announce_session_id_);
+    const std::map<std::string, std::string> parameters = {{"Content-Type", "text/parameters"}};
     while (timing_run_.load(std::memory_order_acquire)) {
-        Bytes chunk = rtsp_.recv_some(65536, 100);
-        if (!chunk.empty()) {
-            feed_recv(chunk);
-            rtsp_buffer_.clear();
+        const int requested = requested_volume_.exchange(-1);
+        if (requested >= 0) {
+            if (send_rtsp("SET_PARAMETER", uri, parameters, str_bytes(volume_parameter(requested))))
+                next_volume_poll = clock::now();
+        }
+        if (clock::now() >= next_volume_poll) {
+            if (!send_rtsp("GET_PARAMETER", uri, parameters, str_bytes("volume\r\n"), &volume_cseq))
+                volume_cseq = 0;
+            next_volume_poll = clock::now() + std::chrono::milliseconds(2500);
+        }
+
+        Bytes headers, body;
+        if (wait_response(headers, body, 100)) {
+            if (volume_cseq && header_ci_get_int(parse_headers(headers), "cseq") == volume_cseq) {
+                if (parse_status(headers) == 200) {
+                    const int reported = parse_volume_parameter(bytes_as_string(body));
+                    if (reported >= 0)
+                        reported_volume_ = reported;
+                }
+                volume_cseq = 0;
+            }
         } else if (!rtsp_.is_open()) {
             last_error_ = "receiver closed the connection";
             connected_ = false;

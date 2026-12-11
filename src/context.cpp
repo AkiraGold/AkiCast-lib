@@ -77,7 +77,6 @@ int Context::connect(const char *host, uint16_t port)
         host_ = host;
         port_ = port;
         client_->set_latency_mode(latency_mode_);
-        client_->set_volume(volume_);
         client_->set_connect_timeout_ms(static_cast<int>(
             std::min(cfg_.connect_timeout_ms ? cfg_.connect_timeout_ms : kDefaultConnectTimeoutMs,
                      kMaxConnectTimeoutMs)));
@@ -230,9 +229,7 @@ int Context::push_pcm(const int16_t *interleaved, size_t frames)
 
 void Context::set_volume(int volume_0_100)
 {
-    volume_ = std::clamp(volume_0_100, 0, 100);
-    if (client_)
-        client_->set_volume(volume_);
+    client_->set_volume(volume_0_100);
 }
 
 void Context::set_latency_mode(int mode)

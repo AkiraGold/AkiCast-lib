@@ -35,7 +35,7 @@ static void on_event(akicast_ctx *, akicast_event event, int code, const char *m
 static void usage(const char *argv0)
 {
     std::fprintf(stderr,
-                 "Usage: %s [--host HOST] [--port PORT] [--seconds N] [--hz F] [--latency MODE] [--connect-timeout MS]\n"
+                 "Usage: %s [--host HOST] [--port PORT] [--seconds N] [--hz F] [--latency MODE] [--connect-timeout MS] [--volume 0-100]\n"
                  "  MODE: normal|low|gaming|ultra|extreme|turbo\n"
                  "Connects with a blocking AirPlay 2 handshake, then streams ALAC RTP.\n",
                  argv0);
@@ -65,6 +65,7 @@ int main(int argc, char **argv)
     double seconds = 2.0;
     double hz = 440.0;
     int latency = AKICAST_LATENCY_LOW;
+    int volume = -1;
     uint32_t connect_timeout_ms = 0;
 
     for (int i = 1; i < argc; ++i) {
@@ -78,6 +79,15 @@ int main(int argc, char **argv)
             hz = std::atof(argv[++i]);
         } else if (!std::strcmp(argv[i], "--connect-timeout") && i + 1 < argc) {
             connect_timeout_ms = static_cast<uint32_t>(std::strtoul(argv[++i], nullptr, 10));
+        } else if (!std::strcmp(argv[i], "--volume") && i + 1 < argc) {
+            char *end = nullptr;
+            const char *arg = argv[++i];
+            const long value = std::strtol(arg, &end, 10);
+            if (end == arg || *end || value < 0 || value > 100) {
+                usage(argv[0]);
+                return 2;
+            }
+            volume = static_cast<int>(value);
         } else if (!std::strcmp(argv[i], "--latency") && i + 1 < argc) {
             latency = parse_latency(argv[++i]);
             if (latency < 0) {
@@ -107,7 +117,8 @@ int main(int argc, char **argv)
     }
 
     akicast_set_latency_mode(ctx, latency);
-    akicast_set_volume(ctx, 40);
+    if (volume >= 0)
+        akicast_set_volume(ctx, volume);
 
     if (akicast_connect(ctx, host, port) != 0) {
         std::fprintf(stderr, "akicast_connect failed\n");
@@ -151,6 +162,11 @@ int main(int argc, char **argv)
 
     const auto elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     std::printf("pushed %zu frames in %.2fs (connected=%d)\n", sent, elapsed, akicast_is_connected(ctx));
+    const int reported_volume = akicast_get_volume(ctx);
+    if (reported_volume >= 0)
+        std::printf("receiver volume: %d/100\n", reported_volume);
+    else
+        std::puts("receiver volume unavailable");
 
     akicast_disconnect(ctx);
     akicast_destroy(ctx);

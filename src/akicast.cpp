@@ -68,6 +68,11 @@ void akicast_set_volume(akicast_ctx *ctx, int volume_0_100)
     reinterpret_cast<akicast::Context *>(ctx)->set_volume(volume_0_100);
 }
 
+int akicast_get_volume(const akicast_ctx *ctx)
+{
+    return ctx ? reinterpret_cast<const akicast::Context *>(ctx)->volume() : -1;
+}
+
 void akicast_set_latency_mode(akicast_ctx *ctx, int mode)
 {
     if (!ctx)

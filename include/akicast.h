@@ -71,7 +71,10 @@ AKICAST_API void akicast_disconnect(akicast_ctx *ctx);
 AKICAST_API int akicast_push_pcm(akicast_ctx *ctx, const int16_t *interleaved,
                                  size_t frames);
 
+/** Queue a volume change for the current or next connection. Values are clamped to 0–100. */
 AKICAST_API void akicast_set_volume(akicast_ctx *ctx, int volume_0_100);
+/** Latest receiver-reported volume (0–100), or -1 if not available. Does not block. */
+AKICAST_API int akicast_get_volume(const akicast_ctx *ctx);
 AKICAST_API void akicast_set_latency_mode(akicast_ctx *ctx, int mode);
 
 AKICAST_API int akicast_is_connected(const akicast_ctx *ctx);

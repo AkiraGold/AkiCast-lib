@@ -8,7 +8,7 @@ AirPlay 2 sender library with a C ABI. Hosts push interleaved PCM; the library o
 - Paced ALAC/RTP streaming at 44.1 kHz stereo s16le (352-frame packets)
 - Latency modes from ~2 s down to gaming tiers (~50–100 ms)
 - Timing thread (NTP), control-port retransmit replies, RTSP keep-alive
-- Volume via `SET_PARAMETER`
+- Set receiver volume and read it back, including changes made on the receiver
 - Optional IPv4 mDNS discovery via `akicast_discover()`
 - Smoke tool: `akicast_sine` (sine tone against a real receiver)
 
@@ -50,11 +50,14 @@ PCM contract: interleaved s16le, 2 channels, 44100 Hz. Capture and UI stay in th
 
 Discovery is a blocking LAN scan. Call it on a worker thread in GUI apps and copy results inside the callback. Use the reported `host` and `port` to connect, or supply a known address directly. A discovery result is not a guarantee that the receiver accepts AirPlay 2 audio.
 
+`akicast_set_volume()` queues a change. `akicast_get_volume()` returns the latest receiver-reported value without blocking, or `-1` until the receiver reports a value. The library polls every 2.5 seconds and after a set; it leaves the receiver's volume alone unless the app requests a change.
+
 ```c
 akicast_ctx *akicast_create(const akicast_config *);
 int  akicast_connect(akicast_ctx *, const char *host, uint16_t port);
 int  akicast_push_pcm(akicast_ctx *, const int16_t *interleaved, size_t frames);
 void akicast_set_volume(akicast_ctx *, int volume_0_100);
+int  akicast_get_volume(const akicast_ctx *);
 void akicast_set_latency_mode(akicast_ctx *, int mode);
 void akicast_disconnect(akicast_ctx *);
 void akicast_destroy(akicast_ctx *);
@@ -70,6 +73,7 @@ cmake --build build -j
 
 ./build/akicast_crypto_smoke
 ./build/akicast_bplist_test
+./build/akicast_volume_test
 ./build/akicast_sine --host 10.0.0.13 --port 7000 --seconds 10 --latency low
 ```
 
