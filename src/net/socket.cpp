@@ -282,6 +282,17 @@ uint16_t UdpSocket::local_port() const
     return ntohs(addr.sin_port);
 }
 
+bool UdpSocket::set_multicast_if(const std::string &ipv4)
+{
+    if (!valid(fd_))
+        return false;
+    in_addr addr{};
+    if (inet_pton(AF_INET, ipv4.c_str(), &addr) != 1)
+        return false;
+    return setsockopt(fd_, IPPROTO_IP, IP_MULTICAST_IF, reinterpret_cast<const char *>(&addr),
+                      sizeof(addr)) == 0;
+}
+
 bool UdpSocket::send_to(const Bytes &data, const std::string &host, uint16_t port)
 {
     if (!valid(fd_))

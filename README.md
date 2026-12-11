@@ -1,8 +1,6 @@
 # AkiCast-lib
 
-Qt-free AirPlay 2 sender library. Hosts push interleaved PCM; the library owns pairing, RTSP, encryption, and paced ALAC/RTP.
-
-Part of the Aki* lineup (AkiCast, AkiDash, …). The Windows Qt app lives separately; this repo is the reusable C ABI core.
+AirPlay 2 sender library with a C ABI. Hosts push interleaved PCM; the library owns pairing, RTSP, encryption, and paced ALAC/RTP.
 
 ## What it does
 
@@ -11,6 +9,7 @@ Part of the Aki* lineup (AkiCast, AkiDash, …). The Windows Qt app lives separa
 - Latency modes from ~2 s down to gaming tiers (~50–100 ms)
 - Timing thread (NTP), control-port retransmit replies, RTSP keep-alive
 - Volume via `SET_PARAMETER`
+- Optional IPv4 mDNS discovery via `akicast_discover()`
 - Smoke tool: `akicast_sine` (sine tone against a real receiver)
 
 ## Stack
@@ -38,6 +37,8 @@ cmake --build build -j
 
 ./build/akicast_crypto_smoke
 ./build/akicast_bplist_test
+./build/akicast_dns_test
+./build/akicast_discover --timeout 3000
 ./build/akicast_sine --host <receiver> --port 7000 --seconds 10 --latency low
 ```
 
@@ -46,6 +47,8 @@ On macOS, Homebrew OpenSSL is typical (`/opt/homebrew/opt/openssl@3` or `/usr/lo
 On Windows, build with vcpkg OpenSSL and allow inbound UDP for your host executable through Windows Firewall. Without this, streaming stalls with an RTSP timeout. See [docs/WINDOWS.md](docs/WINDOWS.md).
 
 PCM contract: interleaved s16le, 2 channels, 44100 Hz. Capture and UI stay in the host.
+
+Discovery is a blocking LAN scan. Call it on a worker thread in GUI apps and copy results inside the callback. Use the reported `host` and `port` to connect, or supply a known address directly. A discovery result is not a guarantee that the receiver accepts AirPlay 2 audio.
 
 ```c
 akicast_ctx *akicast_create(const akicast_config *);
@@ -80,6 +83,7 @@ src/airplay/          RTSP + RTP client
 src/homekit/          pairing, bplist, credentials
 src/crypto/           ed25519 / x25519
 src/net/              BSD TCP/UDP
+src/discovery/        mDNS receiver scan
 src/context.*         ring buffer + paced sender thread
 tools/sine_cli.cpp    440 Hz smoke CLI
 tests/                crypto + bplist smoke tests

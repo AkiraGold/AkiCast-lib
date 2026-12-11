@@ -39,6 +39,16 @@ typedef enum akicast_latency_mode {
 typedef void (*akicast_event_fn)(akicast_ctx *ctx, akicast_event event,
                                  int code, const char *message, void *user);
 
+typedef struct akicast_device {
+    char id[32];    /* device ID (MAC without colons when known, otherwise may be the IP) */
+    char name[128]; /* friendly name, UTF-8 */
+    char host[64];  /* IPv4 address */
+    uint16_t port;
+    char model[64]; /* may be empty */
+} akicast_device;
+
+typedef void (*akicast_discover_fn)(const akicast_device *device, void *user);
+
 typedef struct akicast_config {
     uint32_t sample_rate;   /* Hz; currently only 44100 */
     uint16_t channels;      /* currently only 2 */
@@ -65,6 +75,15 @@ AKICAST_API void akicast_set_volume(akicast_ctx *ctx, int volume_0_100);
 AKICAST_API void akicast_set_latency_mode(akicast_ctx *ctx, int mode);
 
 AKICAST_API int akicast_is_connected(const akicast_ctx *ctx);
+
+/**
+ * Blocking IPv4 mDNS scan (_airplay._tcp and _raop._tcp).
+ * timeout_ms is capped at 60000; zero returns immediately.
+ * Callbacks run on the calling thread after scanning. The device pointer is
+ * valid only during the callback. on_device may be NULL to count devices.
+ * Returns the number of results, or <0 on failure.
+ */
+AKICAST_API int akicast_discover(uint32_t timeout_ms, akicast_discover_fn on_device, void *user);
 
 AKICAST_API const char *akicast_version(void);
 

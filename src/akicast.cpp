@@ -1,7 +1,11 @@
 #include "akicast.h"
 #include "context.hpp"
+#include "discovery/discover.hpp"
 
+#include <algorithm>
+#include <cstdio>
 #include <new>
+#include <vector>
 
 void akicast_config_init(akicast_config *cfg)
 {
@@ -81,4 +85,41 @@ int akicast_is_connected(const akicast_ctx *ctx)
 const char *akicast_version(void)
 {
     return "0.1.0-rtsp";
+}
+
+namespace {
+
+template <size_t N>
+void copy_field(char (&dst)[N], const std::string &src)
+{
+    std::snprintf(dst, N, "%s", src.c_str());
+}
+
+}
+
+int akicast_discover(uint32_t timeout_ms, akicast_discover_fn on_device, void *user)
+{
+    constexpr uint32_t kMaxDiscoverMs = 60000;
+    if (timeout_ms == 0)
+        return 0;
+    std::vector<akicast::discovery::Device> found;
+    try {
+        if (!akicast::discovery::scan(std::min(timeout_ms, kMaxDiscoverMs), found))
+            return -1;
+    } catch (const std::bad_alloc &) {
+        return -1;
+    }
+
+    if (on_device) {
+        for (const auto &d : found) {
+            akicast_device out{};
+            copy_field(out.id, d.id);
+            copy_field(out.name, d.name);
+            copy_field(out.host, d.host);
+            copy_field(out.model, d.model);
+            out.port = d.port;
+            on_device(&out, user);
+        }
+    }
+    return static_cast<int>(found.size());
 }

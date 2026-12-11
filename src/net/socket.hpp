@@ -50,6 +50,7 @@ public:
     bool is_open() const { return fd_ != kInvalidSock; }
     uint16_t local_port() const;
 
+    bool set_multicast_if(const std::string &ipv4);
     bool send_to(const Bytes &data, const std::string &host, uint16_t port);
     Bytes recv_from(size_t max_bytes, std::string *from_host, uint16_t *from_port, int timeout_ms = 1000);
 

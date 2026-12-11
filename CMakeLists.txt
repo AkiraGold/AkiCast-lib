@@ -19,6 +19,9 @@ add_library(akicast
     src/akicast.cpp
     src/context.cpp
     src/net/socket.cpp
+    src/net/ifaces.cpp
+    src/discovery/dns.cpp
+    src/discovery/discover.cpp
     src/crypto/ed25519.cpp
     src/crypto/x25519.cpp
     src/homekit/util.cpp
@@ -45,7 +48,7 @@ find_package(Threads REQUIRED)
 target_link_libraries(akicast PUBLIC OpenSSL::SSL OpenSSL::Crypto Threads::Threads)
 
 if(WIN32)
-    target_link_libraries(akicast PRIVATE ws2_32 winmm)
+    target_link_libraries(akicast PRIVATE ws2_32 winmm iphlpapi)
 endif()
 
 if(AKICAST_BUILD_SHARED)
@@ -62,6 +65,9 @@ endif()
 if(AKICAST_BUILD_TOOLS)
     add_executable(akicast_sine tools/sine_cli.cpp)
     target_link_libraries(akicast_sine PRIVATE akicast::akicast)
+
+    add_executable(akicast_discover tools/discover_cli.cpp)
+    target_link_libraries(akicast_discover PRIVATE akicast::akicast)
     if(UNIX AND NOT APPLE)
         target_link_libraries(akicast_sine PRIVATE m)
     endif()
@@ -71,6 +77,10 @@ if(AKICAST_BUILD_TESTS)
     add_executable(akicast_crypto_smoke tests/crypto_homekit_smoke.cpp)
     target_include_directories(akicast_crypto_smoke PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
     target_link_libraries(akicast_crypto_smoke PRIVATE akicast::akicast)
+
+    add_executable(akicast_dns_test tests/dns_parse_test.cpp)
+    target_include_directories(akicast_dns_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_link_libraries(akicast_dns_test PRIVATE akicast::akicast)
 
     add_executable(akicast_bplist_test tests/bplist_extract_test.cpp)
     target_include_directories(akicast_bplist_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)

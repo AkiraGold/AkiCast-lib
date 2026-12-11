@@ -40,5 +40,9 @@ Repeat this for each executable that links `akicast`, such as `akicast_sine.exe`
 
 ```powershell
 cd build\Release
+.\akicast_dns_test.exe
+.\akicast_discover.exe --timeout 3000
 .\akicast_sine.exe --host <receiver-ip> --port 7000 --seconds 10 --latency low
 ```
+
+Discovery uses IPv4 mDNS and does not require Bonjour. If the scan is empty, check that the receiver is on the same LAN and that the network allows multicast.
