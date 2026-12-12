@@ -168,7 +168,8 @@ void Context::sender_loop()
     uint64_t n = 0;
     while (sender_run_.load(std::memory_order_acquire)) {
         const auto due = start + ns(static_cast<int64_t>(n * kAlacFrames * 1000000000ULL / kDefaultSampleRate));
-        std::this_thread::sleep_until(due);
+        if (clock::now() < due)
+            std::this_thread::sleep_until(due);
         if (!sender_run_.load(std::memory_order_acquire))
             break;
 
