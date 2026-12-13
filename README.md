@@ -6,7 +6,7 @@ AirPlay 2 sender library with a C ABI. Hosts push interleaved PCM; the library o
 
 - Blocking AirPlay 2 handshake (transient pair-setup, encrypted SETUP / SETPEERS / RECORD)
 - Paced ALAC/RTP streaming at 44.1 kHz stereo s16le (352-frame packets)
-- Latency modes from ~2 s down to gaming tiers (~50–100 ms)
+- Latency: fixed milliseconds from the host, or auto raise/lower from underruns and retransmits (default auto, ~250 ms start, ~54–2000 ms band)
 - Timing thread (NTP), control-port retransmit replies, RTSP keep-alive
 - Set receiver volume and read it back, including changes made on the receiver
 - Optional IPv4 mDNS discovery via `akicast_discover()`
@@ -39,7 +39,7 @@ cmake --build build -j
 ./build/akicast_bplist_test
 ./build/akicast_dns_test
 ./build/akicast_discover --timeout 3000
-./build/akicast_sine --host <receiver> --port 7000 --seconds 10 --latency low
+./build/akicast_sine --host <receiver> --port 7000 --seconds 10
 ```
 
 On macOS, Homebrew OpenSSL is typical (`/opt/homebrew/opt/openssl@3` or `/usr/local/opt/openssl@3`). A portable CMake tarball can be dropped under `tools/cmake/` (gitignored); system `cmake` works fine.
@@ -60,12 +60,16 @@ int  akicast_connect(akicast_ctx *, const char *host, uint16_t port);
 int  akicast_push_pcm(akicast_ctx *, const int16_t *interleaved, size_t frames);
 void akicast_set_volume(akicast_ctx *, int volume_0_100);
 int  akicast_get_volume(const akicast_ctx *);
-void akicast_set_latency_mode(akicast_ctx *, int mode);
+void akicast_set_latency_ms(akicast_ctx *, uint32_t latency_ms);
+void akicast_set_latency_auto(akicast_ctx *);
+uint32_t akicast_get_latency_ms(const akicast_ctx *);
 void akicast_disconnect(akicast_ctx *);
 void akicast_destroy(akicast_ctx *);
 ```
 
-Set `AKICAST_DEBUG=1` for handshake / underrun / retransmit logs.
+`akicast_set_latency_ms()` pins a fixed delay. `akicast_set_latency_auto()` adapts from underruns and retransmit pressure (keeps the current effective value as the baseline). New contexts start in auto.
+
+Set `AKICAST_DEBUG=1` for handshake / underrun / retransmit / auto-latency logs.
 
 ## Scripts
 
@@ -76,7 +80,8 @@ cmake --build build -j
 ./build/akicast_crypto_smoke
 ./build/akicast_bplist_test
 ./build/akicast_volume_test
-./build/akicast_sine --host 10.0.0.13 --port 7000 --seconds 10 --latency low
+./build/akicast_sine --host 10.0.0.13 --port 7000 --seconds 10
+./build/akicast_sine --host 10.0.0.13 --port 7000 --seconds 10 --latency 100
 ```
 
 CMake options: `AKICAST_BUILD_TOOLS`, `AKICAST_BUILD_TESTS`, `AKICAST_BUILD_SHARED`.

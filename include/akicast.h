@@ -27,15 +27,6 @@ typedef enum akicast_event {
     AKICAST_EVENT_ERROR = 4
 } akicast_event;
 
-typedef enum akicast_latency_mode {
-    AKICAST_LATENCY_NORMAL = 0,       /* ~2000 ms */
-    AKICAST_LATENCY_LOW = 1,          /* ~250 ms */
-    AKICAST_LATENCY_GAMING = 2,       /* ~100 ms */
-    AKICAST_LATENCY_GAMING_ULTRA = 3, /* ~68 ms */
-    AKICAST_LATENCY_GAMING_EXTREME = 4, /* ~59 ms */
-    AKICAST_LATENCY_GAMING_TURBO = 5  /* ~54 ms experimental */
-} akicast_latency_mode;
-
 typedef void (*akicast_event_fn)(akicast_ctx *ctx, akicast_event event,
                                  int code, const char *message, void *user);
 
@@ -86,7 +77,12 @@ AKICAST_API int akicast_get_stats(const akicast_ctx *ctx, akicast_stats *out);
 AKICAST_API void akicast_set_volume(akicast_ctx *ctx, int volume_0_100);
 /** Nonblocking. Returns receiver-reported volume (0–100), or -1 if unknown. */
 AKICAST_API int akicast_get_volume(const akicast_ctx *ctx);
-AKICAST_API void akicast_set_latency_mode(akicast_ctx *ctx, int mode);
+
+/** Fixed latency in milliseconds (clamped ~54–2000). Disables auto adaptation. */
+AKICAST_API void akicast_set_latency_ms(akicast_ctx *ctx, uint32_t latency_ms);
+/** Adapt latency from underruns / retransmit pressure; keeps the current effective value as baseline. */
+AKICAST_API void akicast_set_latency_auto(akicast_ctx *ctx);
+AKICAST_API uint32_t akicast_get_latency_ms(const akicast_ctx *ctx);
 
 AKICAST_API int akicast_is_connected(const akicast_ctx *ctx);
 

@@ -36,27 +36,12 @@ static void on_event(akicast_ctx *, akicast_event event, int code, const char *m
 static void usage(const char *argv0)
 {
     std::fprintf(stderr,
-                 "Usage: %s [--host HOST] [--port PORT] [--seconds N] [--hz F] [--latency MODE] [--connect-timeout MS] [--volume 0-100]\n"
-                 "  MODE: normal|low|gaming|ultra|extreme|turbo\n"
+                 "Usage: %s [--host HOST] [--port PORT] [--seconds N] [--hz F] [--latency auto|MS] "
+                 "[--connect-timeout MS] [--volume 0-100]\n"
+                 "  --latency auto   adapt from underruns/retransmits (default, starts ~250 ms)\n"
+                 "  --latency MS     fixed latency in milliseconds (~54–2000)\n"
                  "Connects with a blocking AirPlay 2 handshake, then streams ALAC RTP.\n",
                  argv0);
-}
-
-static int parse_latency(const char *s)
-{
-    if (!std::strcmp(s, "normal"))
-        return AKICAST_LATENCY_NORMAL;
-    if (!std::strcmp(s, "low"))
-        return AKICAST_LATENCY_LOW;
-    if (!std::strcmp(s, "gaming"))
-        return AKICAST_LATENCY_GAMING;
-    if (!std::strcmp(s, "ultra"))
-        return AKICAST_LATENCY_GAMING_ULTRA;
-    if (!std::strcmp(s, "extreme"))
-        return AKICAST_LATENCY_GAMING_EXTREME;
-    if (!std::strcmp(s, "turbo"))
-        return AKICAST_LATENCY_GAMING_TURBO;
-    return -1;
 }
 
 int main(int argc, char **argv)
@@ -65,7 +50,8 @@ int main(int argc, char **argv)
     uint16_t port = 7000;
     double seconds = 2.0;
     double hz = 440.0;
-    int latency = AKICAST_LATENCY_LOW;
+    bool latency_auto = true;
+    uint32_t latency_ms = 0;
     int volume = -1;
     uint32_t connect_timeout_ms = 0;
 
@@ -90,10 +76,18 @@ int main(int argc, char **argv)
             }
             volume = static_cast<int>(value);
         } else if (!std::strcmp(argv[i], "--latency") && i + 1 < argc) {
-            latency = parse_latency(argv[++i]);
-            if (latency < 0) {
-                usage(argv[0]);
-                return 2;
+            const char *arg = argv[++i];
+            if (!std::strcmp(arg, "auto")) {
+                latency_auto = true;
+            } else {
+                char *end = nullptr;
+                const unsigned long value = std::strtoul(arg, &end, 10);
+                if (end == arg || *end || value == 0) {
+                    usage(argv[0]);
+                    return 2;
+                }
+                latency_auto = false;
+                latency_ms = static_cast<uint32_t>(value);
             }
         } else if (!std::strcmp(argv[i], "--help") || !std::strcmp(argv[i], "-h")) {
             usage(argv[0]);
@@ -117,7 +111,10 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    akicast_set_latency_mode(ctx, latency);
+    if (latency_auto)
+        akicast_set_latency_auto(ctx);
+    else
+        akicast_set_latency_ms(ctx, latency_ms);
     if (volume >= 0)
         akicast_set_volume(ctx, volume);
 
@@ -126,6 +123,8 @@ int main(int argc, char **argv)
         akicast_destroy(ctx);
         return 1;
     }
+
+    std::printf("latency: %s (%u ms)\n", latency_auto ? "auto" : "fixed", akicast_get_latency_ms(ctx));
 
     constexpr int sample_rate = 44100;
     constexpr int channels = 2;
@@ -167,6 +166,7 @@ int main(int argc, char **argv)
     if (akicast_get_stats(ctx, &stats) == 0)
         std::printf("queue: %" PRIu32 "/%" PRIu32 " frames, dropped: %" PRIu64 ", underruns: %" PRIu64 "\n",
                     stats.queued_frames, stats.queue_capacity_frames, stats.frames_dropped, stats.underruns);
+    std::printf("latency final: %u ms\n", akicast_get_latency_ms(ctx));
     const int reported_volume = akicast_get_volume(ctx);
     if (reported_volume >= 0)
         std::printf("receiver volume: %d/100\n", reported_volume);

@@ -24,28 +24,25 @@
 
 namespace akicast {
 
-uint32_t latency_frames_for_mode(int mode)
+uint32_t clamp_latency_frames(uint32_t frames)
 {
-    switch (mode) {
-    case AKICAST_LATENCY_GAMING_TURBO:
-        return 2400U;
-    case AKICAST_LATENCY_GAMING_EXTREME:
-        return 2601U;
-    case AKICAST_LATENCY_GAMING_ULTRA:
-        return 3000U;
-    case AKICAST_LATENCY_GAMING:
-        return 4410U;
-    case AKICAST_LATENCY_LOW:
-        return 11025U;
-    case AKICAST_LATENCY_NORMAL:
-    default:
-        return 88200U;
-    }
+    return std::clamp(frames, kLatencyMinFrames, kLatencyMaxFrames);
+}
+
+uint32_t latency_ms_to_frames(uint32_t ms)
+{
+    const uint64_t frames = (static_cast<uint64_t>(ms) * kDefaultSampleRate + 500ULL) / 1000ULL;
+    return clamp_latency_frames(frames > 0 ? static_cast<uint32_t>(frames) : kLatencyMinFrames);
+}
+
+uint32_t latency_frames_to_ms(uint32_t frames)
+{
+    return static_cast<uint32_t>((static_cast<uint64_t>(frames) * 1000ULL + kDefaultSampleRate / 2) /
+                                 kDefaultSampleRate);
 }
 
 Context::Context(const akicast_config &cfg)
     : cfg_(cfg)
-    , target_latency_frames_(latency_frames_for_mode(AKICAST_LATENCY_NORMAL))
     , client_(std::make_unique<airplay::Client>())
 {
     if (cfg_.sample_rate == 0)
@@ -54,6 +51,7 @@ Context::Context(const akicast_config &cfg)
         cfg_.channels = kDefaultChannels;
 
     ring_.assign(kPcmRingFrames * cfg_.channels, 0);
+    client_->set_latency_frames(target_latency_frames_);
 }
 
 Context::~Context()
@@ -67,6 +65,13 @@ void Context::emit(akicast_event event, int code, const char *message)
         cfg_.on_event(reinterpret_cast<akicast_ctx *>(this), event, code, message, cfg_.user);
 }
 
+void Context::apply_latency_frames(uint32_t frames)
+{
+    target_latency_frames_ = clamp_latency_frames(frames);
+    if (client_)
+        client_->set_latency_frames(target_latency_frames_);
+}
+
 int Context::connect(const char *host, uint16_t port)
 {
     if (!host || !*host || port == 0)
@@ -78,10 +83,11 @@ int Context::connect(const char *host, uint16_t port)
         std::lock_guard lock(mu_);
         host_ = host;
         port_ = port;
-        client_->set_latency_mode(latency_mode_);
+        client_->set_latency_frames(target_latency_frames_);
         client_->set_connect_timeout_ms(static_cast<int>(
             std::min(cfg_.connect_timeout_ms ? cfg_.connect_timeout_ms : kDefaultConnectTimeoutMs,
                      kMaxConnectTimeoutMs)));
+        auto_tracking_ = false;
     }
 
     const int rc = client_->connect(host, port);
@@ -106,8 +112,9 @@ void Context::disconnect()
     const bool was = connected_.exchange(false, std::memory_order_acq_rel);
     stop_sender();
     if (was)
-        debug_log("underruns=%llu dropped=%llu", static_cast<unsigned long long>(underruns_.load()),
-                  static_cast<unsigned long long>(frames_dropped_.load()));
+        debug_log("underruns=%llu dropped=%llu latency_ms=%u",
+                  static_cast<unsigned long long>(underruns_.load()),
+                  static_cast<unsigned long long>(frames_dropped_.load()), latency_ms());
     if (client_)
         client_->disconnect();
 
@@ -128,6 +135,75 @@ void Context::stop_sender()
         sender_.detach(); /* avoid deadlock if disconnect runs from a sender-thread callback */
     else
         sender_.join();
+}
+
+void Context::auto_latency_tick()
+{
+    using clock = std::chrono::steady_clock;
+    using namespace std::chrono_literals;
+
+    std::lock_guard lock(mu_);
+    if (latency_policy_ != LatencyPolicy::Auto || !client_)
+        return;
+
+    const auto now = clock::now();
+    const uint64_t underruns = underruns_.load(std::memory_order_relaxed);
+    const uint32_t resend_requests = client_->resend_requests();
+    const uint32_t resend_missed = client_->resend_missed();
+
+    if (!auto_tracking_) {
+        auto_tracking_ = true;
+        auto_window_start_ = now;
+        auto_quiet_since_ = now;
+        auto_raise_cooldown_until_ = now;
+        auto_last_underruns_ = underruns;
+        auto_last_resend_requests_ = resend_requests;
+        auto_last_resend_missed_ = resend_missed;
+        return;
+    }
+
+    const bool trouble = underruns > auto_last_underruns_ || resend_missed > auto_last_resend_missed_ ||
+                         (resend_requests > auto_last_resend_requests_ + 2);
+    if (trouble) {
+        auto_quiet_since_ = now;
+        if (now - auto_window_start_ >= 2s && target_latency_frames_ < kLatencyMaxFrames) {
+            const uint32_t raised =
+                std::max(target_latency_frames_ + latency_ms_to_frames(50),
+                         static_cast<uint32_t>((static_cast<uint64_t>(target_latency_frames_) * 3ULL) / 2ULL));
+            apply_latency_frames(raised);
+            auto_raise_cooldown_until_ = now + 5s;
+            auto_window_start_ = now;
+            debug_log("auto latency raise -> %u ms", latency_frames_to_ms(target_latency_frames_));
+        }
+        auto_last_underruns_ = underruns;
+        auto_last_resend_requests_ = resend_requests;
+        auto_last_resend_missed_ = resend_missed;
+        return;
+    }
+
+    auto_last_underruns_ = underruns;
+    auto_last_resend_requests_ = resend_requests;
+    auto_last_resend_missed_ = resend_missed;
+
+    if (now < auto_raise_cooldown_until_)
+        return;
+    if (now - auto_quiet_since_ < 12s)
+        return;
+    if (target_latency_frames_ <= kLatencyMinFrames)
+        return;
+
+    const uint32_t step = latency_ms_to_frames(25);
+    const uint32_t by_step =
+        target_latency_frames_ > step ? target_latency_frames_ - step : kLatencyMinFrames;
+    const uint32_t by_pct =
+        static_cast<uint32_t>((static_cast<uint64_t>(target_latency_frames_) * 4ULL) / 5ULL);
+    const uint32_t lowered = std::max(kLatencyMinFrames, std::min(by_step, by_pct));
+    if (lowered >= target_latency_frames_)
+        return;
+    apply_latency_frames(lowered);
+    auto_quiet_since_ = now;
+    auto_window_start_ = now;
+    debug_log("auto latency lower -> %u ms", latency_frames_to_ms(target_latency_frames_));
 }
 
 void Context::sender_loop()
@@ -197,6 +273,7 @@ void Context::sender_loop()
             return;
         }
         client_->send_pcm_frames(frame.data(), kAlacFrames);
+        auto_latency_tick();
     }
 }
 
@@ -238,12 +315,25 @@ void Context::set_volume(int volume_0_100)
     client_->set_volume(volume_0_100);
 }
 
-void Context::set_latency_mode(int mode)
+void Context::set_latency_ms(uint32_t latency_ms)
 {
-    latency_mode_ = mode;
-    target_latency_frames_ = latency_frames_for_mode(mode);
-    if (client_)
-        client_->set_latency_mode(mode);
+    std::lock_guard lock(mu_);
+    latency_policy_ = LatencyPolicy::Fixed;
+    auto_tracking_ = false;
+    apply_latency_frames(latency_ms_to_frames(latency_ms));
+}
+
+void Context::set_latency_auto()
+{
+    std::lock_guard lock(mu_);
+    latency_policy_ = LatencyPolicy::Auto;
+    auto_tracking_ = false;
+    apply_latency_frames(target_latency_frames_);
+}
+
+uint32_t Context::latency_ms() const
+{
+    return latency_frames_to_ms(target_latency_frames_);
 }
 
 }

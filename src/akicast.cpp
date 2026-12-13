@@ -81,11 +81,23 @@ int akicast_get_volume(const akicast_ctx *ctx)
     return ctx ? reinterpret_cast<const akicast::Context *>(ctx)->volume() : -1;
 }
 
-void akicast_set_latency_mode(akicast_ctx *ctx, int mode)
+void akicast_set_latency_ms(akicast_ctx *ctx, uint32_t latency_ms)
 {
     if (!ctx)
         return;
-    reinterpret_cast<akicast::Context *>(ctx)->set_latency_mode(mode);
+    reinterpret_cast<akicast::Context *>(ctx)->set_latency_ms(latency_ms);
+}
+
+void akicast_set_latency_auto(akicast_ctx *ctx)
+{
+    if (!ctx)
+        return;
+    reinterpret_cast<akicast::Context *>(ctx)->set_latency_auto();
+}
+
+uint32_t akicast_get_latency_ms(const akicast_ctx *ctx)
+{
+    return ctx ? reinterpret_cast<const akicast::Context *>(ctx)->latency_ms() : 0;
 }
 
 int akicast_is_connected(const akicast_ctx *ctx)

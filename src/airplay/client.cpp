@@ -274,34 +274,9 @@ void Client::set_volume(int volume_0_100)
     requested_volume_ = std::clamp(volume_0_100, 0, 100);
 }
 
-void Client::set_latency_mode(int mode)
+void Client::set_latency_frames(uint32_t frames)
 {
-    switch (mode) {
-    case AKICAST_LATENCY_GAMING_TURBO:
-        low_latency_ = true;
-        target_latency_frames_ = 2400U;
-        break;
-    case AKICAST_LATENCY_GAMING_EXTREME:
-        low_latency_ = true;
-        target_latency_frames_ = 2601U;
-        break;
-    case AKICAST_LATENCY_GAMING_ULTRA:
-        low_latency_ = true;
-        target_latency_frames_ = 3000U;
-        break;
-    case AKICAST_LATENCY_GAMING:
-        low_latency_ = true;
-        target_latency_frames_ = 4410U;
-        break;
-    case AKICAST_LATENCY_LOW:
-        low_latency_ = true;
-        target_latency_frames_ = 11025U;
-        break;
-    default:
-        low_latency_ = false;
-        target_latency_frames_ = 88200U;
-        break;
-    }
+    target_latency_frames_ = frames;
     if (connected_ && state_ == RtspState::Playing) {
         send_control_sync();
         send_control_sync();
@@ -1441,7 +1416,8 @@ void Client::send_rtp_packet(const int16_t *pcm)
         }
     }
 
-    const uint16_t sync_interval = (target_latency_frames_ <= 3500U) ? 8 : (low_latency_ ? 16 : 126);
+    const uint16_t sync_interval =
+        (target_latency_frames_ <= 3500U) ? 8 : (target_latency_frames_ <= 11025U ? 16 : 126);
     if ((rtp_seq_ % sync_interval) == 0)
         send_control_sync();
     rtp_seq_ = (rtp_seq_ + 1) & 0xffff;
