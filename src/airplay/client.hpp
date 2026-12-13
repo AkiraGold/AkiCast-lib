@@ -189,7 +189,7 @@ private:
     std::atomic<int> requested_volume_{-1};
     std::atomic<int> reported_volume_{-1};
     bool use_transient_pair_setup_ = true;
-    uint32_t target_latency_frames_ = 11025;
+    uint32_t target_latency_frames_ = 4410;
 };
 
 }

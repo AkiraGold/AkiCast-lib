@@ -22,9 +22,9 @@ constexpr size_t kPcmRingFrames = 44100;
 constexpr size_t kAlacFrames = 352;
 constexpr size_t kPrefillFrames = kAlacFrames * 3;
 
-constexpr uint32_t kLatencyMinFrames = 2400;   /* ~54 ms */
+constexpr uint32_t kLatencyMinFrames = 1411;   /* ~32 ms */
 constexpr uint32_t kLatencyMaxFrames = 88200;  /* ~2000 ms */
-constexpr uint32_t kLatencyAutoStartFrames = 11025; /* ~250 ms */
+constexpr uint32_t kLatencyAutoStartFrames = 4410; /* ~100 ms */
 
 uint32_t clamp_latency_frames(uint32_t frames);
 uint32_t latency_ms_to_frames(uint32_t ms);
@@ -81,6 +81,7 @@ private:
     size_t ring_read_ = 0;
     size_t ring_count_ = 0;
 
+    uint32_t auto_probe_floor_ = kLatencyMinFrames;
     uint64_t auto_last_underruns_ = 0;
     uint32_t auto_last_resend_requests_ = 0;
     uint32_t auto_last_resend_missed_ = 0;

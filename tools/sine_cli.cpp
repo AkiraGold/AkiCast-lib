@@ -38,8 +38,8 @@ static void usage(const char *argv0)
     std::fprintf(stderr,
                  "Usage: %s [--host HOST] [--port PORT] [--seconds N] [--hz F] [--latency auto|MS] "
                  "[--connect-timeout MS] [--volume 0-100]\n"
-                 "  --latency auto   adapt from underruns/retransmits (default, starts ~250 ms)\n"
-                 "  --latency MS     fixed latency in milliseconds (~54–2000)\n"
+                 "  --latency auto   adapt from underruns/retransmits (default, starts ~100 ms)\n"
+                 "  --latency MS     fixed latency in milliseconds (~32–2000)\n"
                  "Connects with a blocking AirPlay 2 handshake, then streams ALAC RTP.\n",
                  argv0);
 }

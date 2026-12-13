@@ -88,6 +88,7 @@ int Context::connect(const char *host, uint16_t port)
             std::min(cfg_.connect_timeout_ms ? cfg_.connect_timeout_ms : kDefaultConnectTimeoutMs,
                      kMaxConnectTimeoutMs)));
         auto_tracking_ = false;
+        auto_probe_floor_ = kLatencyMinFrames;
     }
 
     const int rc = client_->connect(host, port);
@@ -162,16 +163,21 @@ void Context::auto_latency_tick()
         return;
     }
 
-    const bool trouble = underruns > auto_last_underruns_ || resend_missed > auto_last_resend_missed_ ||
-                         (resend_requests > auto_last_resend_requests_ + 2);
+    const bool hard_trouble =
+        underruns > auto_last_underruns_ || resend_missed > auto_last_resend_missed_;
+    const bool trouble = hard_trouble || resend_requests > auto_last_resend_requests_ + 2;
     if (trouble) {
         auto_quiet_since_ = now;
-        if (now - auto_window_start_ >= 2s && target_latency_frames_ < kLatencyMaxFrames) {
+        if (now >= auto_raise_cooldown_until_ && target_latency_frames_ < kLatencyMaxFrames &&
+            (hard_trouble || now - auto_window_start_ >= 2s)) {
             const uint32_t raised =
                 std::max(target_latency_frames_ + latency_ms_to_frames(50),
                          static_cast<uint32_t>((static_cast<uint64_t>(target_latency_frames_) * 3ULL) / 2ULL));
+            auto_probe_floor_ = std::max(
+                auto_probe_floor_,
+                std::min(raised, target_latency_frames_ + target_latency_frames_ / 4));
             apply_latency_frames(raised);
-            auto_raise_cooldown_until_ = now + 5s;
+            auto_raise_cooldown_until_ = now + 2s;
             auto_window_start_ = now;
             debug_log("auto latency raise -> %u ms", latency_frames_to_ms(target_latency_frames_));
         }
@@ -187,17 +193,14 @@ void Context::auto_latency_tick()
 
     if (now < auto_raise_cooldown_until_)
         return;
-    if (now - auto_quiet_since_ < 12s)
+    if (now - auto_quiet_since_ < 3s)
         return;
-    if (target_latency_frames_ <= kLatencyMinFrames)
+    if (target_latency_frames_ <= auto_probe_floor_)
         return;
 
-    const uint32_t step = latency_ms_to_frames(25);
-    const uint32_t by_step =
-        target_latency_frames_ > step ? target_latency_frames_ - step : kLatencyMinFrames;
-    const uint32_t by_pct =
-        static_cast<uint32_t>((static_cast<uint64_t>(target_latency_frames_) * 4ULL) / 5ULL);
-    const uint32_t lowered = std::max(kLatencyMinFrames, std::min(by_step, by_pct));
+    const uint32_t lowered =
+        std::max(auto_probe_floor_,
+                 static_cast<uint32_t>((static_cast<uint64_t>(target_latency_frames_) * 4ULL) / 5ULL));
     if (lowered >= target_latency_frames_)
         return;
     apply_latency_frames(lowered);
@@ -273,7 +276,8 @@ void Context::sender_loop()
             return;
         }
         client_->send_pcm_frames(frame.data(), kAlacFrames);
-        auto_latency_tick();
+        if ((n & 15) == 0)
+            auto_latency_tick();
     }
 }
 
@@ -328,6 +332,7 @@ void Context::set_latency_auto()
     std::lock_guard lock(mu_);
     latency_policy_ = LatencyPolicy::Auto;
     auto_tracking_ = false;
+    auto_probe_floor_ = kLatencyMinFrames;
     apply_latency_frames(target_latency_frames_);
 }
 

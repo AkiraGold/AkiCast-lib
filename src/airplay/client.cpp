@@ -14,7 +14,6 @@
 #include <openssl/rand.h>
 
 #include <algorithm>
-#include <array>
 #include <cctype>
 #include <cstdint>
 #include <climits>
@@ -25,6 +24,7 @@
 #include <fstream>
 #include <random>
 #include <sstream>
+#include <utility>
 #include <vector>
 
 namespace akicast::airplay {
@@ -1328,17 +1328,14 @@ void Client::timing_loop()
 void Client::encode_pcm_to_alac(const int16_t *pcm, Bytes &out) const
 {
     const int bsize = 352;
-    const int frames = 352;
     out.resize(352 * 2 * 2 + 8);
     uint8_t *p = out.data();
-    std::array<uint32_t, 352> input;
-    for (int i = 0; i < 352; ++i) {
-        const uint16_t l = static_cast<uint16_t>(pcm[i * 2]);
-        const uint16_t r = static_cast<uint16_t>(pcm[i * 2 + 1]);
-        input[static_cast<size_t>(i)] = uint32_t(l) | (uint32_t(r) << 16);
-    }
     int pindex = 0;
-    int iindex = 0;
+    auto pack = [pcm](int i) {
+        return uint32_t(static_cast<uint16_t>(pcm[i * 2])) |
+               (uint32_t(static_cast<uint16_t>(pcm[i * 2 + 1])) << 16);
+    };
+    uint32_t prev = pack(0);
     p[pindex++] = static_cast<uint8_t>(1 << 5);
     p[pindex++] = 0;
     p[pindex++] = static_cast<uint8_t>((1 << 4) | (1 << 1) | ((bsize & 0x80000000U) >> 31));
@@ -1346,25 +1343,22 @@ void Client::encode_pcm_to_alac(const int16_t *pcm, Bytes &out) const
     p[pindex++] = static_cast<uint8_t>(((bsize & 0x007f8000U) << 1) >> 16);
     p[pindex++] = static_cast<uint8_t>(((bsize & 0x00007f80U) << 1) >> 8);
     p[pindex] = static_cast<uint8_t>((bsize & 0x0000007fU) << 1);
-    p[pindex++] |= static_cast<uint8_t>((input[static_cast<size_t>(iindex)] & 0x00008000U) >> 15);
+    p[pindex++] |= static_cast<uint8_t>((prev & 0x00008000U) >> 15);
 
-    int count = frames - 1;
-    while (count--) {
-        const uint32_t i = input[static_cast<size_t>(iindex++)];
-        p[pindex++] = static_cast<uint8_t>((i & 0x00007f80U) >> 7);
-        p[pindex++] = static_cast<uint8_t>(((i & 0x0000007fU) << 1) | ((i & 0x80000000U) >> 31));
-        p[pindex++] = static_cast<uint8_t>((i & 0x7f800000U) >> 23);
-        p[pindex++] = static_cast<uint8_t>(((i & 0x007f0000U) >> 15) |
-                                           ((input[static_cast<size_t>(iindex)] & 0x00008000U) >> 15));
+    for (int i = 1; i < 352; ++i) {
+        const uint32_t cur = pack(i);
+        p[pindex++] = static_cast<uint8_t>((prev & 0x00007f80U) >> 7);
+        p[pindex++] =
+            static_cast<uint8_t>(((prev & 0x0000007fU) << 1) | ((prev & 0x80000000U) >> 31));
+        p[pindex++] = static_cast<uint8_t>((prev & 0x7f800000U) >> 23);
+        p[pindex++] =
+            static_cast<uint8_t>(((prev & 0x007f0000U) >> 15) | ((cur & 0x00008000U) >> 15));
+        prev = cur;
     }
-    const uint32_t i = input[static_cast<size_t>(iindex)];
-    p[pindex++] = static_cast<uint8_t>((i & 0x00007f80U) >> 7);
-    p[pindex++] = static_cast<uint8_t>(((i & 0x0000007fU) << 1) | ((i & 0x80000000U) >> 31));
-    p[pindex++] = static_cast<uint8_t>((i & 0x7f800000U) >> 23);
-    p[pindex++] = static_cast<uint8_t>((i & 0x007f0000U) >> 15);
-    count = (bsize - frames) * 4;
-    while (count--)
-        p[pindex++] = 0;
+    p[pindex++] = static_cast<uint8_t>((prev & 0x00007f80U) >> 7);
+    p[pindex++] = static_cast<uint8_t>(((prev & 0x0000007fU) << 1) | ((prev & 0x80000000U) >> 31));
+    p[pindex++] = static_cast<uint8_t>((prev & 0x7f800000U) >> 23);
+    p[pindex++] = static_cast<uint8_t>(((prev & 0x007f0000U) >> 15));
     p[pindex - 1] |= 1;
     p[pindex++] = static_cast<uint8_t>((7 >> 1) << 6);
     out.resize(static_cast<size_t>(pindex));
@@ -1411,7 +1405,7 @@ void Client::send_rtp_packet(const int16_t *pcm)
         std::lock_guard lock(history_mu_);
         if (history_.size() == kHistory) {
             const size_t slot = rtp_seq_ % kHistory;
-            history_[slot] = rtp_packet_;
+            std::swap(history_[slot], rtp_packet_);
             history_seq_[slot] = static_cast<int32_t>(rtp_seq_);
         }
     }

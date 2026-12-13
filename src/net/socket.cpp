@@ -14,6 +14,7 @@
 #  include <fcntl.h>
 #  include <netdb.h>
 #  include <netinet/in.h>
+#  include <netinet/tcp.h>
 #  include <sys/socket.h>
 #  include <sys/types.h>
 #  include <unistd.h>
@@ -86,6 +87,12 @@ void suppress_sigpipe([[maybe_unused]] sock_t s)
     const int on = 1;
     setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof(on));
 #endif
+}
+
+void set_nodelay(sock_t s)
+{
+    const int on = 1;
+    setsockopt(s, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char *>(&on), sizeof(on));
 }
 
 bool connect_timed(sock_t s, const sockaddr *addr, int len, int timeout_ms)
@@ -199,6 +206,7 @@ bool TcpSocket::connect(const std::string &host, uint16_t port, int timeout_ms)
     if (!valid(fd))
         return false;
     suppress_sigpipe(fd);
+    set_nodelay(fd);
     fd_ = fd;
     return true;
 }
@@ -351,14 +359,15 @@ Bytes UdpSocket::recv_from(size_t max_bytes, std::string *from_host, uint16_t *f
         return {};
     buf.resize(static_cast<size_t>(n));
 
-    char host[NI_MAXHOST];
-    char serv[NI_MAXSERV];
-    if (getnameinfo(reinterpret_cast<sockaddr *>(&ss), slen, host, sizeof(host), serv, sizeof(serv),
-                    NI_NUMERICHOST | NI_NUMERICSERV) == 0) {
-        if (from_host)
-            *from_host = host;
-        if (from_port)
-            *from_port = static_cast<uint16_t>(std::atoi(serv));
+    if (ss.ss_family == AF_INET) {
+        const auto *sin = reinterpret_cast<const sockaddr_in *>(&ss);
+        char host[INET_ADDRSTRLEN];
+        if (inet_ntop(AF_INET, &sin->sin_addr, host, sizeof(host)) != nullptr) {
+            if (from_host)
+                *from_host = host;
+            if (from_port)
+                *from_port = ntohs(sin->sin_port);
+        }
     }
     return buf;
 }

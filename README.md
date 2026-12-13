@@ -6,7 +6,7 @@ AirPlay 2 sender library with a C ABI. Hosts push interleaved PCM; the library o
 
 - Blocking AirPlay 2 handshake (transient pair-setup, encrypted SETUP / SETPEERS / RECORD)
 - Paced ALAC/RTP streaming at 44.1 kHz stereo s16le (352-frame packets)
-- Latency: fixed milliseconds from the host, or auto raise/lower from underruns and retransmits (default auto, ~250 ms start, ~54–2000 ms band)
+- Latency: fixed milliseconds from the host, or auto raise/lower from underruns and retransmits (default auto, ~100 ms start, ~32–2000 ms band)
 - Timing thread (NTP), control-port retransmit replies, RTSP keep-alive
 - Set receiver volume and read it back, including changes made on the receiver
 - Optional IPv4 mDNS discovery via `akicast_discover()`
