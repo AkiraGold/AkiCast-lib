@@ -69,6 +69,7 @@ private:
     uint32_t target_latency_frames_ = kLatencyAutoStartFrames;
 
     std::atomic<bool> connected_{false};
+    std::atomic<bool> connecting_{false};
     std::atomic<uint64_t> frames_accepted_{0};
     std::atomic<uint64_t> frames_dropped_{0};
     std::atomic<uint64_t> underruns_{0};

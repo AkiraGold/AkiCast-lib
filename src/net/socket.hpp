@@ -2,6 +2,7 @@
 
 #include "bytes.hpp"
 
+#include <atomic>
 #include <cstdint>
 #include <string>
 
@@ -23,8 +24,9 @@ public:
     TcpSocket(const TcpSocket &) = delete;
     TcpSocket &operator=(const TcpSocket &) = delete;
 
-    /* timeout_ms <= 0 blocks on the OS default; DNS lookup is not covered by the timeout */
-    bool connect(const std::string &host, uint16_t port, int timeout_ms = 0);
+    /* timeout_ms<=0: OS default; DNS not covered by timeout */
+    bool connect(const std::string &host, uint16_t port, int timeout_ms = 0,
+                 const std::atomic<bool> *cancel = nullptr);
     void close();
     bool is_open() const { return fd_ != kInvalidSock; }
 

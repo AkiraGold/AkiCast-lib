@@ -28,6 +28,8 @@ public:
 
     int connect(const std::string &host, uint16_t port);
 
+    void abort_connect();
+
     void disconnect();
 
     bool is_connected() const { return connected_; }
@@ -123,6 +125,7 @@ private:
     std::string last_error_;
     int connect_timeout_ms_ = 30000;
     std::chrono::steady_clock::time_point connect_deadline_;
+    std::atomic<bool> abort_connect_{false};
 
     net::TcpSocket rtsp_;
     net::UdpSocket audio_;

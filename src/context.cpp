@@ -91,7 +91,9 @@ int Context::connect(const char *host, uint16_t port)
         auto_probe_floor_ = kLatencyMinFrames;
     }
 
+    connecting_.store(true, std::memory_order_release);
     const int rc = client_->connect(host, port);
+    connecting_.store(false, std::memory_order_release);
     if (rc != 0) {
         emit(AKICAST_EVENT_ERROR, rc, client_->last_error().c_str());
         return rc;
@@ -110,6 +112,10 @@ int Context::connect(const char *host, uint16_t port)
 
 void Context::disconnect()
 {
+    if (connecting_.load(std::memory_order_acquire)) {
+        client_->abort_connect();
+        return;
+    }
     const bool was = connected_.exchange(false, std::memory_order_acq_rel);
     stop_sender();
     if (was)

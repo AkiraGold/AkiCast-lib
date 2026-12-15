@@ -18,7 +18,6 @@
 #include <cstdint>
 #include <climits>
 #include <chrono>
-#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -198,10 +197,15 @@ int Client::connect(const std::string &host, uint16_t port)
         return -1;
     disconnect();
     reset_session();
+    abort_connect_.store(false, std::memory_order_release);
     load_or_create_ed25519();
     connect_deadline_ =
         std::chrono::steady_clock::now() + std::chrono::milliseconds(connect_timeout_ms_);
-    if (!rtsp_.connect(host, port, std::max(1, connect_remaining_ms()))) {
+    if (!rtsp_.connect(host, port, std::max(1, connect_remaining_ms()), &abort_connect_)) {
+        if (abort_connect_.load(std::memory_order_acquire)) {
+            last_error_ = "connect aborted";
+            return -4;
+        }
         last_error_ = connect_remaining_ms() <= 0 ? "TCP connect timed out" : "TCP connect failed";
         return -2;
     }
@@ -213,6 +217,16 @@ int Client::connect(const std::string &host, uint16_t port)
     }
     state_ = RtspState::AuthSetup;
     while (state_ != RtspState::Playing && state_ != RtspState::Closed) {
+        if (abort_connect_.load(std::memory_order_acquire)) {
+            last_error_ = "connect aborted";
+            disconnect();
+            return -4;
+        }
+        if (connect_remaining_ms() <= 0) {
+            last_error_ = "connect timed out (" + std::to_string(connect_timeout_ms_) + " ms)";
+            disconnect();
+            return -4;
+        }
         if (!send_next()) {
             disconnect();
             return -3;
@@ -220,7 +234,9 @@ int Client::connect(const std::string &host, uint16_t port)
         Bytes headers, body;
         if (!wait_response(headers, body, connect_remaining_ms())) {
             if (last_error_.empty())
-                last_error_ = "RTSP timeout";
+                last_error_ = connect_remaining_ms() <= 0
+                                  ? "connect timed out (" + std::to_string(connect_timeout_ms_) + " ms)"
+                                  : "RTSP timeout";
             disconnect();
             return -4;
         }
@@ -229,6 +245,11 @@ int Client::connect(const std::string &host, uint16_t port)
             return -5;
         }
     }
+    if (abort_connect_.load(std::memory_order_acquire)) {
+        last_error_ = "connect aborted";
+        disconnect();
+        return -4;
+    }
     if (!connected_) {
         if (last_error_.empty())
             last_error_ = "handshake failed";
@@ -236,6 +257,12 @@ int Client::connect(const std::string &host, uint16_t port)
     }
     start_rtsp_thread();
     return 0;
+}
+
+void Client::abort_connect()
+{
+    abort_connect_.store(true, std::memory_order_release);
+    rtsp_.close();
 }
 
 void Client::disconnect()
@@ -406,6 +433,10 @@ bool Client::wait_response(Bytes &headers_out, Bytes &body_out, int timeout_ms)
             }
         }
 
+        if (abort_connect_.load(std::memory_order_acquire)) {
+            last_error_ = "connect aborted";
+            return false;
+        }
         if (std::chrono::steady_clock::now() >= deadline)
             return false;
         const int remain = static_cast<int>(

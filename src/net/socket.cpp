@@ -20,6 +20,7 @@
 #  include <unistd.h>
 #endif
 
+#include <algorithm>
 #include <cerrno>
 #include <chrono>
 #include <cstddef>
@@ -95,7 +96,8 @@ void set_nodelay(sock_t s)
     setsockopt(s, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char *>(&on), sizeof(on));
 }
 
-bool connect_timed(sock_t s, const sockaddr *addr, int len, int timeout_ms)
+bool connect_timed(sock_t s, const sockaddr *addr, int len, int timeout_ms,
+                   const std::atomic<bool> *cancel)
 {
     if (timeout_ms <= 0)
         return ::connect(s, addr, len) == 0;
@@ -103,19 +105,31 @@ bool connect_timed(sock_t s, const sockaddr *addr, int len, int timeout_ms)
     set_nonblocking(s, true);
     bool ok = ::connect(s, addr, len) == 0;
     if (!ok && connect_in_progress()) {
-        fd_set wfds, efds;
-        FD_ZERO(&wfds);
-        FD_ZERO(&efds);
-        FD_SET(s, &wfds);
-        FD_SET(s, &efds);
-        timeval tv{};
-        tv.tv_sec = timeout_ms / 1000;
-        tv.tv_usec = (timeout_ms % 1000) * 1000;
-        if (select(static_cast<int>(s) + 1, nullptr, &wfds, &efds, &tv) > 0) {
-            int err = 0;
-            socklen_t elen = sizeof(err);
-            ok = getsockopt(s, SOL_SOCKET, SO_ERROR, reinterpret_cast<char *>(&err), &elen) == 0 &&
-                 err == 0;
+        const auto deadline =
+            std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+        while (!ok) {
+            if (cancel && cancel->load(std::memory_order_acquire))
+                break;
+            const auto remain = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                    deadline - std::chrono::steady_clock::now())
+                                    .count();
+            if (remain <= 0)
+                break;
+            const int slice = static_cast<int>(std::min<int64_t>(remain, 100));
+            fd_set wfds, efds;
+            FD_ZERO(&wfds);
+            FD_ZERO(&efds);
+            FD_SET(s, &wfds);
+            FD_SET(s, &efds);
+            timeval tv{};
+            tv.tv_sec = slice / 1000;
+            tv.tv_usec = (slice % 1000) * 1000;
+            if (select(static_cast<int>(s) + 1, nullptr, &wfds, &efds, &tv) > 0) {
+                int err = 0;
+                socklen_t elen = sizeof(err);
+                ok = getsockopt(s, SOL_SOCKET, SO_ERROR, reinterpret_cast<char *>(&err), &elen) == 0 &&
+                     err == 0;
+            }
         }
     }
     set_nonblocking(s, false);
@@ -165,7 +179,8 @@ void TcpSocket::close()
     }
 }
 
-bool TcpSocket::connect(const std::string &host, uint16_t port, int timeout_ms)
+bool TcpSocket::connect(const std::string &host, uint16_t port, int timeout_ms,
+                        const std::atomic<bool> *cancel)
 {
     close();
 
@@ -196,7 +211,12 @@ bool TcpSocket::connect(const std::string &host, uint16_t port, int timeout_ms)
                 break;
             }
         }
-        if (connect_timed(fd, p->ai_addr, static_cast<int>(p->ai_addrlen), left))
+        if (cancel && cancel->load(std::memory_order_acquire)) {
+            close_sock(fd);
+            fd = kInvalidSock;
+            break;
+        }
+        if (connect_timed(fd, p->ai_addr, static_cast<int>(p->ai_addrlen), left, cancel))
             break;
         close_sock(fd);
         fd = kInvalidSock;
@@ -237,7 +257,6 @@ Bytes TcpSocket::recv_some(size_t max_bytes, int timeout_ms)
     Bytes buf(max_bytes, 0);
     const io_t n = ::recv(fd_, reinterpret_cast<char *>(buf.data()), static_cast<int>(max_bytes), 0);
     if (n <= 0) {
-        /* peer closed / hard error: close so callers can tell this apart from a timeout */
         if (n == 0 || !transient_error())
             close();
         return {};
