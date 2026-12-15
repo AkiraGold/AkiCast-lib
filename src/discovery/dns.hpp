@@ -22,12 +22,11 @@ struct Record {
     std::string target;
     uint16_t port = 0;
     std::string ipv4;
-    std::map<std::string, std::string> txt; /* keys lowercased */
+    std::map<std::string, std::string> txt;
 };
 
 Bytes build_query(const std::vector<std::pair<std::string, uint16_t>> &questions);
 
-/* false on a malformed packet or a non-response; out is cleared in that case */
 bool parse_response(const Bytes &packet, std::vector<Record> &out);
 
 }

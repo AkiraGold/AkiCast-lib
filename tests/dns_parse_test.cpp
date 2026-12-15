@@ -41,7 +41,6 @@ static void put_record_head(Bytes &b, uint16_t type, uint16_t rdlen)
 
 int main()
 {
-    /* PTR + SRV + TXT + A, with names compressed against earlier occurrences */
     Bytes p;
     put_header(p, 4);
 

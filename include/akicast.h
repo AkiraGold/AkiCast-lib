@@ -61,9 +61,10 @@ AKICAST_API void akicast_config_init(akicast_config *cfg);
 AKICAST_API akicast_ctx *akicast_create(const akicast_config *cfg);
 AKICAST_API void akicast_destroy(akicast_ctx *ctx);
 
-/** Blocks until playing (0) or failure (<0). Host must resolve to IPv4. */
+/** Blocks until playing (0) or failure (<0), bounded by connect_timeout_ms; host must resolve to IPv4. */
 AKICAST_API int akicast_connect(akicast_ctx *ctx, const char *host, uint16_t port);
 
+/** Aborts a blocked akicast_connect; akicast_destroy only after it returns. */
 AKICAST_API void akicast_disconnect(akicast_ctx *ctx);
 
 /** Interleaved s16le PCM. frames = samples/channel. Returns frames accepted, or <0. */
@@ -86,13 +87,9 @@ AKICAST_API uint32_t akicast_get_latency_ms(const akicast_ctx *ctx);
 
 AKICAST_API int akicast_is_connected(const akicast_ctx *ctx);
 
-/**
- * Blocking IPv4 mDNS scan (_airplay._tcp and _raop._tcp).
- * timeout_ms is capped at 60000; zero returns immediately.
- * Callbacks run on the calling thread after scanning. The device pointer is
- * valid only during the callback. on_device may be NULL to count devices.
- * Returns the number of results, or <0 on failure.
- */
+/** Blocking IPv4 mDNS scan (_airplay._tcp and _raop._tcp); timeout_ms capped at 60000, zero returns immediately.
+ * Callbacks run on the calling thread; device pointer valid only during the callback (on_device may be NULL to count).
+ * Returns the number of results, or <0 on failure. */
 AKICAST_API int akicast_discover(uint32_t timeout_ms, akicast_discover_fn on_device, void *user);
 
 AKICAST_API const char *akicast_version(void);
@@ -101,4 +98,4 @@ AKICAST_API const char *akicast_version(void);
 }
 #endif
 
-#endif /* AKICAST_H */
+#endif

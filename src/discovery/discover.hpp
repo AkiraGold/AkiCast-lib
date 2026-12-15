@@ -14,7 +14,6 @@ struct Device {
     std::string model;
 };
 
-/* Blocking one-shot scan. Returns false only if no socket could be opened. */
 bool scan(uint32_t timeout_ms, std::vector<Device> &out);
 
 }
