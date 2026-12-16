@@ -79,10 +79,13 @@ AKICAST_API void akicast_set_volume(akicast_ctx *ctx, int volume_0_100);
 /** Nonblocking. Returns receiver-reported volume (0–100), or -1 if unknown. */
 AKICAST_API int akicast_get_volume(const akicast_ctx *ctx);
 
-/** Fixed latency in milliseconds (clamped ~32–2000). Disables auto adaptation. */
+/** Fixed latency in milliseconds (clamped ~32–2000). Disables auto. Applied live (~0.25 s after the last
+ * change, so a slider settles first); the receiver re-buffers once when it lands. */
 AKICAST_API void akicast_set_latency_ms(akicast_ctx *ctx, uint32_t latency_ms);
-/** Adapt latency from underruns / retransmit pressure; keeps the current effective value as baseline. */
+/** Auto: starts at ~100 ms and holds. Steps up only after sustained real underruns/retransmit misses
+ * (silence never counts), and only during silence or the next connect. */
 AKICAST_API void akicast_set_latency_auto(akicast_ctx *ctx);
+/** Effective latency in ms currently in use. */
 AKICAST_API uint32_t akicast_get_latency_ms(const akicast_ctx *ctx);
 
 AKICAST_API int akicast_is_connected(const akicast_ctx *ctx);

@@ -60,19 +60,25 @@ private:
     void stop_sender();
     void apply_latency_frames(uint32_t frames);
     void auto_latency_tick();
+    void apply_pending_latency(const char *why);
 
     akicast_config cfg_{};
     std::mutex mu_;
     std::string host_;
     uint16_t port_ = 0;
     LatencyPolicy latency_policy_ = LatencyPolicy::Auto;
-    uint32_t target_latency_frames_ = kLatencyAutoStartFrames;
+    uint32_t target_latency_frames_ = kLatencyAutoStartFrames; /* live sync offset */
+    uint32_t pending_latency_frames_ = kLatencyAutoStartFrames; /* next value to apply */
 
     std::atomic<bool> connected_{false};
     std::atomic<bool> connecting_{false};
     std::atomic<uint64_t> frames_accepted_{0};
     std::atomic<uint64_t> frames_dropped_{0};
     std::atomic<uint64_t> underruns_{0};
+    std::atomic<bool> latency_apply_requested_{false};
+    std::atomic<int64_t> latency_request_ns_{0};
+    uint32_t auto_events_ = 0;
+    std::atomic<int64_t> last_audio_ns_{0}; /* steady clock of the last non-zero push */
     std::atomic<bool> sender_run_{false};
     std::thread sender_;
 

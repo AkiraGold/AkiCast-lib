@@ -15,7 +15,13 @@ list(APPEND CMAKE_PREFIX_PATH
 )
 find_package(OpenSSL REQUIRED)
 
-add_library(akicast
+if(AKICAST_BUILD_SHARED)
+    set(AKICAST_LIB_TYPE SHARED)
+else()
+    set(AKICAST_LIB_TYPE STATIC)
+endif()
+
+add_library(akicast ${AKICAST_LIB_TYPE}
     src/akicast.cpp
     src/context.cpp
     src/net/socket.cpp

@@ -303,11 +303,17 @@ void Client::set_volume(int volume_0_100)
 
 void Client::set_latency_frames(uint32_t frames)
 {
+    /* Do not retarget sync mid-stream — that makes the receiver rate-match (pitch). */
     target_latency_frames_ = frames;
-    if (connected_ && state_ == RtspState::Playing) {
+}
+
+void Client::retarget_latency_frames(uint32_t frames)
+{
+    if (frames == target_latency_frames_)
+        return;
+    target_latency_frames_ = frames;
+    if (anchor_set_)
         send_control_sync();
-        send_control_sync();
-    }
 }
 
 std::string Client::client_local_ip() const { return rtsp_.local_ip(); }

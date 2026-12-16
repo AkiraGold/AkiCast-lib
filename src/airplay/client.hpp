@@ -39,6 +39,8 @@ public:
     void set_volume(int volume_0_100);
     int volume() const { return connected_ ? reported_volume_.load() : -1; }
     void set_latency_frames(uint32_t frames);
+    /* Push a new live sync offset (receiver re-buffers once). */
+    void retarget_latency_frames(uint32_t frames);
     uint32_t target_latency_frames() const { return target_latency_frames_; }
     uint32_t resend_requests() const { return stat_resend_requests_.load(); }
     uint32_t resend_missed() const { return stat_resend_missed_.load(); }
