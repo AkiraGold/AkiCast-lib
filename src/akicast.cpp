@@ -109,7 +109,7 @@ int akicast_is_connected(const akicast_ctx *ctx)
 
 const char *akicast_version(void)
 {
-    return "0.1.0-rtsp";
+    return "0.1.1";
 }
 
 namespace {
