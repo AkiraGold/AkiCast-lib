@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.19)
-project(akicast VERSION 0.1.1 LANGUAGES CXX)
+project(akicast VERSION 0.1.3 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -95,6 +95,10 @@ if(AKICAST_BUILD_TESTS)
     add_executable(akicast_pcm_ring_test tests/pcm_ring_test.cpp)
     target_include_directories(akicast_pcm_ring_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
     target_link_libraries(akicast_pcm_ring_test PRIVATE akicast::akicast)
+
+    add_executable(akicast_pcm_resampler_test tests/pcm_resampler_test.cpp)
+    target_include_directories(akicast_pcm_resampler_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_link_libraries(akicast_pcm_resampler_test PRIVATE akicast::akicast)
 
     add_executable(akicast_bplist_test tests/bplist_extract_test.cpp)
     target_include_directories(akicast_bplist_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)

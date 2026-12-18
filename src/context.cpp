@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <new>
 #include <vector>
 
 #ifdef _WIN32
@@ -98,6 +99,10 @@ int Context::connect(const char *host, uint16_t port)
         return -1;
 
     disconnect();
+    {
+        std::lock_guard lock(resampler_mu_);
+        resampler_.reset();
+    }
 
     {
         std::lock_guard lock(mu_);
@@ -396,6 +401,38 @@ int Context::push_pcm(const int16_t *interleaved, size_t frames)
     frames_dropped_.fetch_add(frames - accepted, std::memory_order_relaxed);
     frames_accepted_.fetch_add(accepted, std::memory_order_relaxed);
     return static_cast<int>(accepted);
+}
+
+int Context::push_pcm_rate(const int16_t *interleaved, size_t frames, uint32_t input_sample_rate)
+{
+    if (!interleaved || frames == 0)
+        return -1;
+    if (input_sample_rate < 8000 || input_sample_rate > 192000)
+        return -4;
+    if (!connected_.load(std::memory_order_acquire))
+        return -2;
+    if (cfg_.channels != 2 || cfg_.sample_rate != kDefaultSampleRate)
+        return -3;
+
+    std::lock_guard lock(resampler_mu_);
+    if (input_sample_rate == kDefaultSampleRate) {
+        resampler_.reset();
+        resampler_output_.clear();
+        return push_pcm(interleaved, frames);
+    }
+
+    try {
+        if (!resampler_.process(interleaved, frames, input_sample_rate, kDefaultSampleRate,
+                                resampler_output_))
+            return -4;
+    } catch (const std::bad_alloc &) {
+        resampler_.reset();
+        resampler_output_.clear();
+        return -5;
+    }
+    if (resampler_output_.empty())
+        return 0;
+    return push_pcm(resampler_output_.data(), resampler_output_.size() / 2);
 }
 
 void Context::get_stats(akicast_stats &out) const

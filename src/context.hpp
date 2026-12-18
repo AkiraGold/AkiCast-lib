@@ -2,6 +2,7 @@
 
 #include "akicast.h"
 #include "airplay/client.hpp"
+#include "pcm_resampler.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -42,6 +43,7 @@ public:
     void disconnect();
 
     int push_pcm(const int16_t *interleaved, size_t frames);
+    int push_pcm_rate(const int16_t *interleaved, size_t frames, uint32_t input_sample_rate);
     void get_stats(akicast_stats &out) const;
 
     void set_volume(int volume_0_100);
@@ -87,6 +89,10 @@ private:
     size_t ring_write_ = 0;
     size_t ring_read_ = 0;
     size_t ring_count_ = 0;
+
+    std::mutex resampler_mu_;
+    PcmResampler resampler_;
+    std::vector<int16_t> resampler_output_;
 
     uint32_t auto_probe_floor_ = kLatencyMinFrames;
     uint64_t auto_last_underruns_ = 0;

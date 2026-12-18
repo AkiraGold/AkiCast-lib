@@ -19,6 +19,7 @@ extern "C" {
 #endif
 
 typedef struct akicast_ctx akicast_ctx;
+typedef struct akicast_resampler akicast_resampler;
 
 typedef enum akicast_event {
     AKICAST_EVENT_CONNECTED = 1,
@@ -41,7 +42,7 @@ typedef struct akicast_device {
 typedef void (*akicast_discover_fn)(const akicast_device *device, void *user);
 
 typedef struct akicast_config {
-    uint32_t sample_rate;   /* Hz; currently only 44100 */
+    uint32_t sample_rate;   /* output Hz; currently only 44100 */
     uint16_t channels;      /* currently only 2 */
     void *user;
     akicast_event_fn on_event;
@@ -67,9 +68,29 @@ AKICAST_API int akicast_connect(akicast_ctx *ctx, const char *host, uint16_t por
 /** Aborts a blocked akicast_connect; akicast_destroy only after it returns. */
 AKICAST_API void akicast_disconnect(akicast_ctx *ctx);
 
-/** Interleaved s16le PCM. frames = samples/channel. Returns frames accepted, or <0. */
+/** Interleaved stereo s16le PCM at 44100 Hz. frames = samples/channel. Rate is not inferred. */
 AKICAST_API int akicast_push_pcm(akicast_ctx *ctx, const int16_t *interleaved,
                                  size_t frames);
+
+/** Interleaved stereo s16le PCM at input_sample_rate. Resamples to 44100 Hz.
+ * Supports input rates from 8000 to 192000 Hz. Returns output frames accepted, 0 if
+ * more input is needed to produce a frame, -4 for an unsupported rate, -5 on allocation failure,
+ * or another <0 error. The supplied rate must match the PCM. */
+AKICAST_API int akicast_push_pcm_rate(akicast_ctx *ctx, const int16_t *interleaved,
+                                      size_t frames, uint32_t input_sample_rate);
+
+/** Creates a per-stream float resampler from stereo interleaved PCM to 44100 Hz.
+ * Supports input rates from 8000 to 192000 Hz. Returns NULL for an unsupported rate
+ * or allocation failure. */
+AKICAST_API akicast_resampler *akicast_resampler_create(uint32_t input_sample_rate);
+AKICAST_API void akicast_resampler_destroy(akicast_resampler *resampler);
+
+/** Converts stereo interleaved normalized float PCM to 44100 Hz while preserving phase across calls.
+ * On success returns 0 and sets output/output_frames. The output is borrowed and remains valid only
+ * until the next call or destroy. Returns -1 for invalid arguments or -5 on allocation failure. */
+AKICAST_API int akicast_resampler_process_f32(akicast_resampler *resampler,
+                                               const float *interleaved, size_t frames,
+                                               const float **output, size_t *output_frames);
 
 /** Counters are lifetime totals. Returns 0, or -1 for NULL arguments. */
 AKICAST_API int akicast_get_stats(const akicast_ctx *ctx, akicast_stats *out);

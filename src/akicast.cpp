@@ -7,6 +7,14 @@
 #include <new>
 #include <vector>
 
+struct akicast_resampler {
+    explicit akicast_resampler(uint32_t sample_rate) : input_sample_rate(sample_rate) {}
+
+    uint32_t input_sample_rate;
+    akicast::FloatResampler resampler;
+    std::vector<float> output;
+};
+
 void akicast_config_init(akicast_config *cfg)
 {
     if (!cfg)
@@ -61,6 +69,53 @@ int akicast_push_pcm(akicast_ctx *ctx, const int16_t *interleaved, size_t frames
     return reinterpret_cast<akicast::Context *>(ctx)->push_pcm(interleaved, frames);
 }
 
+int akicast_push_pcm_rate(akicast_ctx *ctx, const int16_t *interleaved, size_t frames,
+                          uint32_t input_sample_rate)
+{
+    if (!ctx)
+        return -1;
+    return reinterpret_cast<akicast::Context *>(ctx)->push_pcm_rate(interleaved, frames, input_sample_rate);
+}
+
+akicast_resampler *akicast_resampler_create(uint32_t input_sample_rate)
+{
+    if (input_sample_rate < 8000 || input_sample_rate > 192000)
+        return nullptr;
+    try {
+        return new akicast_resampler(input_sample_rate);
+    } catch (const std::bad_alloc &) {
+        return nullptr;
+    }
+}
+
+void akicast_resampler_destroy(akicast_resampler *resampler)
+{
+    delete resampler;
+}
+
+int akicast_resampler_process_f32(akicast_resampler *resampler, const float *interleaved,
+                                  size_t frames, const float **output, size_t *output_frames)
+{
+    if (!resampler || !output || !output_frames || (frames > 0 && !interleaved))
+        return -1;
+    *output = nullptr;
+    *output_frames = 0;
+    if (frames == 0)
+        return 0;
+
+    try {
+        if (!resampler->resampler.process(interleaved, frames, resampler->input_sample_rate,
+                                          44100, resampler->output))
+            return -1;
+    } catch (const std::bad_alloc &) {
+        return -5;
+    }
+
+    *output = resampler->output.empty() ? nullptr : resampler->output.data();
+    *output_frames = resampler->output.size() / 2;
+    return 0;
+}
+
 int akicast_get_stats(const akicast_ctx *ctx, akicast_stats *out)
 {
     if (!ctx || !out)
@@ -109,7 +164,7 @@ int akicast_is_connected(const akicast_ctx *ctx)
 
 const char *akicast_version(void)
 {
-    return "0.1.1";
+    return "0.1.3";
 }
 
 namespace {
