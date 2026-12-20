@@ -2,56 +2,17 @@
 
 #include "homekit/encryption.hpp"
 #include "homekit/number.hpp"
-#include "homekit/util.hpp"
 
 #include <algorithm>
 #include <array>
 #include <climits>
-#include <sstream>
 
 namespace akicast::homekit {
 
-Credentials::Credentials(std::string unique_identifier, Bytes identifier, std::string pairing_id,
-                         Bytes public_key, Bytes encryption_key)
-    : unique_identifier_(std::move(unique_identifier))
-    , identifier_(std::move(identifier))
-    , pairing_id_(std::move(pairing_id))
-    , public_key_(std::move(public_key))
-    , encryption_key_(std::move(encryption_key))
-    , write_key_(encryption_key_)
-    , read_key_(encryption_key_)
+Credentials::Credentials(Bytes key)
+    : write_key_(key)
+    , read_key_(std::move(key))
 {
-}
-
-Credentials Credentials::parse(const std::string &text)
-{
-    std::vector<std::string> parts;
-    std::string cur;
-    for (char c : text) {
-        if (c == ':') {
-            parts.push_back(cur);
-            cur.clear();
-        } else {
-            cur.push_back(c);
-        }
-    }
-    parts.push_back(cur);
-    if (parts.size() != 5)
-        return Credentials({}, {}, {}, {}, {});
-
-    Bytes identifier = hex_to_bytes(parts[1]);
-    std::string pairing_id = bytes_as_string(hex_to_bytes(parts[2]));
-    Bytes public_key = hex_to_bytes(parts[3]);
-    Bytes encryption_key = hex_to_bytes(parts[4]);
-    return Credentials(parts[0], std::move(identifier), std::move(pairing_id), std::move(public_key),
-                       std::move(encryption_key));
-}
-
-std::string Credentials::to_string() const
-{
-    return unique_identifier_ + ":" + bytes_to_hex(identifier_) + ":" +
-           bytes_to_hex(bytes_from_str(pairing_id_)) + ":" + bytes_to_hex(public_key_) + ":" +
-           bytes_to_hex(encryption_key_);
 }
 
 Bytes Credentials::encrypt(const Bytes &message)

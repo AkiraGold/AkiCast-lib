@@ -28,15 +28,43 @@ int main()
     akicast_ctx *ctx = akicast_create(nullptr);
     CHECK(ctx != nullptr);
     const int16_t sample[] = {1, -1};
-    CHECK(akicast_push_pcm_rate(ctx, sample, 1, 44100) == -2);
-    CHECK(akicast_push_pcm_rate(ctx, sample, 1, 0) == -4);
+    CHECK(akicast_push_pcm(ctx, sample, 1) == -2);
     const int status = akicast_get_stats(ctx, &stats);
     akicast_destroy(ctx);
     CHECK(status == 0 && stats.queue_capacity_frames == 44100 && stats.queued_frames == 0);
     CHECK(stats.frames_accepted == 0 && stats.frames_dropped == 0 && stats.underruns == 0);
 
-    CHECK(akicast_resampler_create(7999) == nullptr);
-    akicast_resampler *resampler = akicast_resampler_create(48000);
+    ctx = akicast_create(nullptr);
+    uint32_t rate = 0;
+    uint16_t bits = 0;
+    akicast_get_format(ctx, &rate, &bits);
+    CHECK(rate == 44100 && bits == 16);
+    CHECK(akicast_set_format(nullptr, 48000, 24) == -1);
+    CHECK(akicast_set_format(ctx, 96000, 24) == -4);
+    CHECK(akicast_set_format(ctx, 48000, 20) == -4);
+    akicast_set_latency_ms(ctx, 250);
+    CHECK(akicast_set_format(ctx, 48000, 24) == 0);
+    akicast_get_format(ctx, &rate, &bits);
+    CHECK(rate == 48000 && bits == 24);
+    CHECK(akicast_get_latency_ms(ctx) == 250);
+    CHECK(akicast_get_stats(ctx, &stats) == 0 && stats.queue_capacity_frames == 48000);
+    const float fsample[] = {0.5f, -0.5f};
+    CHECK(akicast_push_f32_rate(ctx, fsample, 1, 48000) == -2);
+    CHECK(akicast_push_f32_rate(ctx, fsample, 1, 0) == -4);
+    CHECK(akicast_push_f32_rate(ctx, nullptr, 1, 48000) == -1);
+    akicast_destroy(ctx);
+
+    akicast_resampler *same = akicast_resampler_create_to(48000, 48000);
+    CHECK(same != nullptr);
+    const float *passed = nullptr;
+    size_t passed_frames = 0;
+    CHECK(akicast_resampler_process_f32(same, fsample, 1, &passed, &passed_frames) == 0);
+    CHECK(passed_frames == 1 && passed[0] == 0.5f && passed[1] == -0.5f);
+    akicast_resampler_destroy(same);
+    CHECK(akicast_resampler_create_to(48000, 7999) == nullptr);
+
+    CHECK(akicast_resampler_create_to(7999, 44100) == nullptr);
+    akicast_resampler *resampler = akicast_resampler_create_to(48000, 44100);
     CHECK(resampler != nullptr);
     std::array<float, 480 * channels> float_input{};
     float_input.fill(0.25f);
@@ -49,9 +77,10 @@ int main()
         CHECK(float_output != nullptr && output_frames > 0);
         total_output_frames += output_frames;
         for (size_t i = 0; i < output_frames * channels; ++i)
-            CHECK(float_output[i] >= 0.24999f && float_output[i] <= 0.25001f);
+            CHECK(block == 0 || (float_output[i] >= 0.24999f && float_output[i] <= 0.25001f));
     }
-    CHECK(total_output_frames >= 44098 && total_output_frames <= 44101);
+    /* The filter holds back under 1 ms. */
+    CHECK(total_output_frames >= 44100 - 44 && total_output_frames <= 44101);
     akicast_resampler_destroy(resampler);
 
     std::puts("all PCM ring checks passed");

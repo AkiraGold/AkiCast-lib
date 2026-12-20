@@ -5,6 +5,7 @@
 #include "homekit/credentials.hpp"
 #include "homekit/srp.hpp"
 #include "net/socket.hpp"
+#include "stream_format.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -31,10 +32,15 @@ public:
     void abort_connect();
 
     void disconnect();
+    /* Ends the session on the receiver; packets may still follow until disconnect(). */
+    void send_teardown();
 
     bool is_connected() const { return connected_; }
 
-    int send_pcm_frames(const int16_t *interleaved_352, size_t frames);
+    int send_pcm_frames(const float *interleaved, size_t frames);
+
+    /* Takes effect at the next connect. */
+    void set_format(const StreamFormat &format) { format_ = format; }
 
     void set_volume(int volume_0_100);
     int volume() const { return connected_ ? reported_volume_.load() : -1; }
@@ -111,10 +117,9 @@ private:
     Bytes generate_sdp(const std::string &fpaeskey_b64, const std::string &aesiv_b64) const;
     std::string client_local_ip() const;
 
-    void encode_pcm_to_alac(const int16_t *pcm_352_stereo, Bytes &out) const;
     Bytes current_ntp_timestamp() const;
     Bytes ntp_from_unix_ns(int64_t unix_ns) const;
-    void send_rtp_packet(const int16_t *pcm);
+    void send_rtp_packet(const float *pcm);
     void send_control_sync();
 
     std::string receiver_ip_;
@@ -123,6 +128,7 @@ private:
     int cseq_ = 1;
     uint64_t announce_session_id_ = 0;
     std::string session_id_;
+    bool teardown_sent_ = false;
     std::string active_remote_ = "0";
     std::string last_error_;
     int connect_timeout_ms_ = 30000;
@@ -195,6 +201,7 @@ private:
     std::atomic<int> reported_volume_{-1};
     bool use_transient_pair_setup_ = true;
     uint32_t target_latency_frames_ = 4410;
+    StreamFormat format_;
 };
 
 }

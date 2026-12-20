@@ -1,4 +1,5 @@
 #include "airplay/client.hpp"
+#include "airplay/alac.hpp"
 #include "airplay/volume.hpp"
 
 #include "crypto/ed25519.hpp"
@@ -134,6 +135,7 @@ void Client::reset_session()
     announce_session_id_ = random_u64_range(1, 10000000000ULL);
     active_remote_ = std::to_string(random_u64_range(0, 1000000000ULL));
     session_id_.clear();
+    teardown_sent_ = false;
     rtsp_buffer_.clear();
     encrypted_buffer_.clear();
     pending_headers_.clear();
@@ -265,14 +267,18 @@ void Client::abort_connect()
     rtsp_.close();
 }
 
+void Client::send_teardown()
+{
+    if (!connected_ || teardown_sent_ || session_id_.empty() || !rtsp_.is_open())
+        return;
+    teardown_sent_ = true;
+    send_rtsp("TEARDOWN", "rtsp://" + client_local_ip() + "/" + std::to_string(announce_session_id_));
+}
+
 void Client::disconnect()
 {
+    send_teardown(); /* first: joining the threads below takes long enough for the receiver to run dry */
     stop_timing_thread();
-    if (connected_ && !session_id_.empty() && rtsp_.is_open()) {
-        const std::string uri =
-            "rtsp://" + client_local_ip() + "/" + std::to_string(announce_session_id_);
-        send_rtsp("TEARDOWN", uri);
-    }
     if (connected_)
         debug_log("retransmit stats: requests=%u resent=%u missed=%u", stat_resend_requests_.load(),
                   stat_resent_.load(), stat_resend_missed_.load());
@@ -288,11 +294,11 @@ void Client::disconnect()
     state_ = RtspState::Closed;
 }
 
-int Client::send_pcm_frames(const int16_t *interleaved_352, size_t frames)
+int Client::send_pcm_frames(const float *interleaved, size_t frames)
 {
-    if (!connected_ || state_ != RtspState::Playing || !interleaved_352 || frames != 352)
+    if (!connected_ || state_ != RtspState::Playing || !interleaved || frames != kAlacFrames)
         return -1;
-    send_rtp_packet(interleaved_352);
+    send_rtp_packet(interleaved);
     return 0;
 }
 
@@ -811,7 +817,7 @@ bool Client::send_setup2()
         "rtsp://" + client_local_ip() + "/" + std::to_string(announce_session_id_);
     Bytes body = homekit::bplist_create_setup_ap2_2(
         control_port_, credentials_->write_key(), announce_session_id_, target_latency_frames_,
-        target_latency_frames_);
+        target_latency_frames_, format_);
     std::ostringstream req;
     req << "SETUP " << uri << " RTSP/1.0\r\n";
     req << "CSeq: " << cseq_++ << "\r\n";
@@ -844,7 +850,7 @@ bool Client::send_record()
         "rtsp://" + client_local_ip() + "/" + std::to_string(announce_session_id_);
     const uint32_t next_seq = 140;
     const uint64_t rtp_sync =
-        static_cast<uint64_t>(next_seq) * 352ULL + static_cast<uint64_t>(target_latency_frames_);
+        static_cast<uint64_t>(next_seq) * kAlacFrames + static_cast<uint64_t>(target_latency_frames_);
     std::ostringstream req;
     req << "RECORD " << uri << " RTSP/1.0\r\n";
     req << "CSeq: " << cseq_++ << "\r\n";
@@ -872,7 +878,8 @@ Bytes Client::generate_sdp(const std::string &fpaeskey_b64, const std::string &a
     sdp << "t=0 0\r\n";
     sdp << "m=audio 0 RTP/AVP 96\r\n";
     sdp << "a=rtpmap:96 AppleLossless\r\n";
-    sdp << "a=fmtp:96 352 0 16 40 10 14 2 255 0 0 44100\r\n";
+    sdp << "a=fmtp:96 " << kAlacFrames << " 0 " << format_.bits << " 40 10 14 2 255 0 0 "
+        << format_.sample_rate << "\r\n";
     if (!fpaeskey_b64.empty() && !aesiv_b64.empty() && fpaeskey_.size() && aesiv_.size()) {
         sdp << "a=fpaeskey:" << fpaeskey_b64 << "\r\n";
         sdp << "a=aesiv:" << aesiv_b64 << "\r\n";
@@ -944,6 +951,10 @@ bool Client::process_response(const Bytes &headers, const Bytes &body)
             return true;
         }
         last_error_ = "RTSP error " + std::to_string(status);
+        if (state_ == RtspState::Setup2 &&
+            (format_.sample_rate != kDefaultSampleRate || format_.bits != kDefaultBits))
+            last_error_ = "receiver refused " + std::to_string(format_.sample_rate) + " Hz / " +
+                          std::to_string(format_.bits) + "-bit audio (" + last_error_ + ")";
         state_ = RtspState::Closed;
         return false;
     }
@@ -1046,7 +1057,7 @@ bool Client::process_response(const Bytes &headers, const Bytes &body)
                 state_ = RtspState::Closed;
                 return false;
             }
-            credentials_ = std::make_unique<homekit::Credentials>("", Bytes{}, "", Bytes{}, Bytes{});
+            credentials_ = std::make_unique<homekit::Credentials>(Bytes{});
             credentials_->set_write_key(write_key);
             credentials_->set_read_key(read_key);
             rtsp_buffer_.clear();
@@ -1089,10 +1100,7 @@ bool Client::process_response(const Bytes &headers, const Bytes &body)
             state_ = RtspState::Closed;
             return false;
         }
-        auto inner = homekit::tlv_decode(decrypted);
-        credentials_ = std::make_unique<homekit::Credentials>(
-            "sdsds", inner[homekit::TlvTag::Username], pairing_id_, inner[homekit::TlvTag::PublicKey],
-            pairing_private_);
+        credentials_ = std::make_unique<homekit::Credentials>(pairing_private_);
         state_ = RtspState::PairVerify1;
         return true;
     }
@@ -1160,7 +1168,7 @@ bool Client::process_response(const Bytes &headers, const Bytes &body)
         state_ = RtspState::Playing;
         anchor_set_ = false;
         rtp_seq_ = 140;
-        rtp_ts_ = static_cast<uint64_t>(rtp_seq_) * 352ULL + static_cast<uint64_t>(target_latency_frames_);
+        rtp_ts_ = static_cast<uint64_t>(rtp_seq_) * kAlacFrames + static_cast<uint64_t>(target_latency_frames_);
         return true;
 
     default:
@@ -1362,46 +1370,7 @@ void Client::timing_loop()
     }
 }
 
-void Client::encode_pcm_to_alac(const int16_t *pcm, Bytes &out) const
-{
-    const int bsize = 352;
-    out.resize(352 * 2 * 2 + 8);
-    uint8_t *p = out.data();
-    int pindex = 0;
-    auto pack = [pcm](int i) {
-        return uint32_t(static_cast<uint16_t>(pcm[i * 2])) |
-               (uint32_t(static_cast<uint16_t>(pcm[i * 2 + 1])) << 16);
-    };
-    uint32_t prev = pack(0);
-    p[pindex++] = static_cast<uint8_t>(1 << 5);
-    p[pindex++] = 0;
-    p[pindex++] = static_cast<uint8_t>((1 << 4) | (1 << 1) | ((bsize & 0x80000000U) >> 31));
-    p[pindex++] = static_cast<uint8_t>(((bsize & 0x7f800000U) << 1) >> 24);
-    p[pindex++] = static_cast<uint8_t>(((bsize & 0x007f8000U) << 1) >> 16);
-    p[pindex++] = static_cast<uint8_t>(((bsize & 0x00007f80U) << 1) >> 8);
-    p[pindex] = static_cast<uint8_t>((bsize & 0x0000007fU) << 1);
-    p[pindex++] |= static_cast<uint8_t>((prev & 0x00008000U) >> 15);
-
-    for (int i = 1; i < 352; ++i) {
-        const uint32_t cur = pack(i);
-        p[pindex++] = static_cast<uint8_t>((prev & 0x00007f80U) >> 7);
-        p[pindex++] =
-            static_cast<uint8_t>(((prev & 0x0000007fU) << 1) | ((prev & 0x80000000U) >> 31));
-        p[pindex++] = static_cast<uint8_t>((prev & 0x7f800000U) >> 23);
-        p[pindex++] =
-            static_cast<uint8_t>(((prev & 0x007f0000U) >> 15) | ((cur & 0x00008000U) >> 15));
-        prev = cur;
-    }
-    p[pindex++] = static_cast<uint8_t>((prev & 0x00007f80U) >> 7);
-    p[pindex++] = static_cast<uint8_t>(((prev & 0x0000007fU) << 1) | ((prev & 0x80000000U) >> 31));
-    p[pindex++] = static_cast<uint8_t>((prev & 0x7f800000U) >> 23);
-    p[pindex++] = static_cast<uint8_t>(((prev & 0x007f0000U) >> 15));
-    p[pindex - 1] |= 1;
-    p[pindex++] = static_cast<uint8_t>((7 >> 1) << 6);
-    out.resize(static_cast<size_t>(pindex));
-}
-
-void Client::send_rtp_packet(const int16_t *pcm)
+void Client::send_rtp_packet(const float *pcm)
 {
     if (!audio_.is_open() || audio_port_ == 0)
         return;
@@ -1429,7 +1398,7 @@ void Client::send_rtp_packet(const int16_t *pcm)
     header[10] = static_cast<uint8_t>((ssrc >> 8) & 0xff);
     header[11] = static_cast<uint8_t>(ssrc & 0xff);
 
-    encode_pcm_to_alac(pcm, alac_frame_);
+    encode_alac_verbatim(pcm, kAlacFrames, format_.bits, alac_frame_);
     const Bytes *payload = &alac_frame_;
     if (credentials_) {
         if (!credentials_->encrypt_audio(alac_frame_, {header + 4, 8}, rtp_seq_, encrypted_frame_))
@@ -1447,12 +1416,12 @@ void Client::send_rtp_packet(const int16_t *pcm)
         }
     }
 
-    const uint16_t sync_interval =
-        (target_latency_frames_ <= 3500U) ? 8 : (target_latency_frames_ <= 11025U ? 16 : 126);
+    const uint32_t latency_ms = static_cast<uint32_t>(target_latency_frames_ * 1000ULL / format_.sample_rate);
+    const uint16_t sync_interval = latency_ms < 80 ? 8 : (latency_ms <= 250 ? 16 : 126);
     if ((rtp_seq_ % sync_interval) == 0)
         send_control_sync();
     rtp_seq_ = (rtp_seq_ + 1) & 0xffff;
-    rtp_ts_ += 352;
+    rtp_ts_ += kAlacFrames;
 }
 
 void Client::send_control_sync()
@@ -1472,7 +1441,7 @@ void Client::send_control_sync()
     packet[6] = static_cast<uint8_t>((rtp_now_minus >> 8) & 0xff);
     packet[7] = static_cast<uint8_t>(rtp_now_minus & 0xff);
     /* NTP from frame count, not wall clock — send-time jitter must not map into clock offset. */
-    int64_t ns = anchor_ns_ + static_cast<int64_t>((rtp_ts_ - anchor_rtp_) * 1000000000ULL / 44100ULL);
+    int64_t ns = anchor_ns_ + static_cast<int64_t>((rtp_ts_ - anchor_rtp_) * 1000000000ULL / format_.sample_rate);
     const Bytes ntp = ntp_from_unix_ns(ns);
     for (int i = 0; i < 8; ++i)
         packet[8 + i] = ntp[static_cast<size_t>(i)];

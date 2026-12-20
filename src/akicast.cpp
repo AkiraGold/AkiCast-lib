@@ -8,9 +8,10 @@
 #include <vector>
 
 struct akicast_resampler {
-    explicit akicast_resampler(uint32_t sample_rate) : input_sample_rate(sample_rate) {}
+    akicast_resampler(uint32_t input, uint32_t output) : input_sample_rate(input), output_sample_rate(output) {}
 
     uint32_t input_sample_rate;
+    uint32_t output_sample_rate;
     akicast::FloatResampler resampler;
     std::vector<float> output;
 };
@@ -21,6 +22,7 @@ void akicast_config_init(akicast_config *cfg)
         return;
     cfg->sample_rate = akicast::kDefaultSampleRate;
     cfg->channels = akicast::kDefaultChannels;
+    cfg->bits_per_sample = akicast::kDefaultBits;
     cfg->user = nullptr;
     cfg->on_event = nullptr;
     cfg->connect_timeout_ms = 0;
@@ -48,6 +50,23 @@ void akicast_destroy(akicast_ctx *ctx)
     delete reinterpret_cast<akicast::Context *>(ctx);
 }
 
+int akicast_set_format(akicast_ctx *ctx, uint32_t sample_rate, uint16_t bits_per_sample)
+{
+    if (!ctx)
+        return -1;
+    return reinterpret_cast<akicast::Context *>(ctx)->set_format(sample_rate, bits_per_sample);
+}
+
+void akicast_get_format(const akicast_ctx *ctx, uint32_t *sample_rate, uint16_t *bits_per_sample)
+{
+    const akicast::StreamFormat format =
+        ctx ? reinterpret_cast<const akicast::Context *>(ctx)->format() : akicast::StreamFormat{0, 0};
+    if (sample_rate)
+        *sample_rate = format.sample_rate;
+    if (bits_per_sample)
+        *bits_per_sample = format.bits;
+}
+
 int akicast_connect(akicast_ctx *ctx, const char *host, uint16_t port)
 {
     if (!ctx)
@@ -69,20 +88,21 @@ int akicast_push_pcm(akicast_ctx *ctx, const int16_t *interleaved, size_t frames
     return reinterpret_cast<akicast::Context *>(ctx)->push_pcm(interleaved, frames);
 }
 
-int akicast_push_pcm_rate(akicast_ctx *ctx, const int16_t *interleaved, size_t frames,
+int akicast_push_f32_rate(akicast_ctx *ctx, const float *interleaved, size_t frames,
                           uint32_t input_sample_rate)
 {
     if (!ctx)
         return -1;
-    return reinterpret_cast<akicast::Context *>(ctx)->push_pcm_rate(interleaved, frames, input_sample_rate);
+    return reinterpret_cast<akicast::Context *>(ctx)->push_f32_rate(interleaved, frames, input_sample_rate);
 }
 
-akicast_resampler *akicast_resampler_create(uint32_t input_sample_rate)
+akicast_resampler *akicast_resampler_create_to(uint32_t input_sample_rate, uint32_t output_sample_rate)
 {
-    if (input_sample_rate < 8000 || input_sample_rate > 192000)
+    if (input_sample_rate < 8000 || input_sample_rate > 192000 ||
+        output_sample_rate < 8000 || output_sample_rate > 192000)
         return nullptr;
     try {
-        return new akicast_resampler(input_sample_rate);
+        return new akicast_resampler(input_sample_rate, output_sample_rate);
     } catch (const std::bad_alloc &) {
         return nullptr;
     }
@@ -105,7 +125,7 @@ int akicast_resampler_process_f32(akicast_resampler *resampler, const float *int
 
     try {
         if (!resampler->resampler.process(interleaved, frames, resampler->input_sample_rate,
-                                          44100, resampler->output))
+                                          resampler->output_sample_rate, resampler->output))
             return -1;
     } catch (const std::bad_alloc &) {
         return -5;
@@ -164,7 +184,7 @@ int akicast_is_connected(const akicast_ctx *ctx)
 
 const char *akicast_version(void)
 {
-    return "0.1.3";
+    return "0.1.4";
 }
 
 namespace {

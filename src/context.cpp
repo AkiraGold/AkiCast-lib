@@ -1,10 +1,12 @@
 #include "context.hpp"
 
+#include "drift_slip.hpp"
 #include "log.hpp"
 #include "pcm_ring.hpp"
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -28,9 +30,13 @@ namespace akicast {
 namespace {
 constexpr int64_t kSilenceNs = 300LL * 1000 * 1000; /* no non-zero audio for this long = silent */
 constexpr uint32_t kSilenceApplyFrames = 62;        /* ~0.5 s of continuous silence */
+constexpr uint32_t kEndDrainMaxMs = 500; /* longest wait for buffered audio when disconnecting */
+constexpr uint32_t kEndGuardMs = 50;     /* silence kept flowing around the teardown */
 constexpr int64_t kLatencyDebounceNs = 250LL * 1000 * 1000; /* slider settles before one retarget */
-constexpr double kDriftLowFrames = 560.0;           /* smoothed ring fill: below = read slower */
-constexpr double kDriftHighFrames = 880.0;          /* above = read faster */
+constexpr double kDriftLowSeconds = 560.0 / 44100;  /* smoothed ring fill: below = read slower */
+constexpr double kDriftHighSeconds = 1320.0 / 44100; /* above = read faster; must clear the prefill level */
+constexpr double kDriftFineSeconds = 80.0 / 44100;  /* off by less: 0.02 % pitch change, then 0.07 % */
+constexpr double kDriftMediumSeconds = 200.0 / 44100; /* beyond: 0.28 %, the last guard against an underrun */
 
 int64_t now_steady_ns()
 {
@@ -40,21 +46,22 @@ int64_t now_steady_ns()
 }
 }
 
-uint32_t clamp_latency_frames(uint32_t frames)
+uint32_t Context::clamp_latency_frames(uint32_t frames) const
 {
-    return std::clamp(frames, kLatencyMinFrames, kLatencyMaxFrames);
+    return std::clamp(frames, kLatencyMinMs * format_.sample_rate / 1000,
+                      kLatencyMaxMs * format_.sample_rate / 1000);
 }
 
-uint32_t latency_ms_to_frames(uint32_t ms)
+uint32_t Context::latency_ms_to_frames(uint32_t ms) const
 {
-    const uint64_t frames = (static_cast<uint64_t>(ms) * kDefaultSampleRate + 500ULL) / 1000ULL;
-    return clamp_latency_frames(frames > 0 ? static_cast<uint32_t>(frames) : kLatencyMinFrames);
+    const uint64_t frames = (static_cast<uint64_t>(ms) * format_.sample_rate + 500ULL) / 1000ULL;
+    return clamp_latency_frames(static_cast<uint32_t>(std::min<uint64_t>(frames, UINT32_MAX)));
 }
 
-uint32_t latency_frames_to_ms(uint32_t frames)
+uint32_t Context::latency_frames_to_ms(uint32_t frames) const
 {
-    return static_cast<uint32_t>((static_cast<uint64_t>(frames) * 1000ULL + kDefaultSampleRate / 2) /
-                                 kDefaultSampleRate);
+    return static_cast<uint32_t>((static_cast<uint64_t>(frames) * 1000ULL + format_.sample_rate / 2) /
+                                 format_.sample_rate);
 }
 
 Context::Context(const akicast_config &cfg)
@@ -65,8 +72,17 @@ Context::Context(const akicast_config &cfg)
         cfg_.sample_rate = kDefaultSampleRate;
     if (cfg_.channels == 0)
         cfg_.channels = kDefaultChannels;
+    if (cfg_.bits_per_sample == 0)
+        cfg_.bits_per_sample = kDefaultBits;
 
-    ring_.assign(kPcmRingFrames * cfg_.channels, 0);
+    format_ = {cfg_.sample_rate, cfg_.bits_per_sample};
+    ring_frames_ = kDefaultSampleRate;
+    if (format_.supported()) {
+        ring_frames_ = format_.sample_rate;
+        client_->set_format(format_);
+    }
+    ring_.assign(ring_frames_ * kDefaultChannels, 0.0f);
+    target_latency_frames_ = pending_latency_frames_ = latency_ms_to_frames(kLatencyAutoStartMs);
     client_->set_latency_frames(target_latency_frames_);
 }
 
@@ -79,6 +95,39 @@ void Context::emit(akicast_event event, int code, const char *message)
 {
     if (cfg_.on_event)
         cfg_.on_event(reinterpret_cast<akicast_ctx *>(this), event, code, message, cfg_.user);
+}
+
+StreamFormat Context::format() const
+{
+    std::lock_guard lock(mu_);
+    return format_;
+}
+
+int Context::set_format(uint32_t sample_rate, uint16_t bits)
+{
+    const StreamFormat next{sample_rate, bits};
+    if (!next.supported())
+        return -4;
+
+    std::scoped_lock lock(mu_, push_mu_, ring_mu_);
+    if (connecting_.load(std::memory_order_acquire) || connected_.load(std::memory_order_acquire))
+        return -2;
+    const uint32_t previous_rate = format_.sample_rate;
+    format_ = next;
+    const auto rescale = [&](uint32_t &frames) {
+        frames = clamp_latency_frames(
+            static_cast<uint32_t>(static_cast<uint64_t>(frames) * sample_rate / previous_rate));
+    };
+    rescale(target_latency_frames_);
+    rescale(pending_latency_frames_);
+    rescale(auto_probe_floor_);
+    ring_frames_ = sample_rate;
+    ring_.assign(ring_frames_ * kDefaultChannels, 0.0f);
+    ring_write_ = ring_read_ = ring_count_ = 0;
+    resampler_.reset();
+    client_->set_format(format_);
+    client_->set_latency_frames(target_latency_frames_);
+    return 0;
 }
 
 void Context::apply_latency_frames(uint32_t frames)
@@ -100,12 +149,18 @@ int Context::connect(const char *host, uint16_t port)
 
     disconnect();
     {
-        std::lock_guard lock(resampler_mu_);
+        std::lock_guard lock(push_mu_);
         resampler_.reset();
     }
 
     {
-        std::lock_guard lock(mu_);
+        std::unique_lock lock(mu_);
+        if (cfg_.channels != kDefaultChannels || !format_.supported()) {
+            lock.unlock();
+            emit(AKICAST_EVENT_ERROR, -1, "unsupported stream format");
+            return -1;
+        }
+        connecting_.store(true, std::memory_order_release);
         host_ = host;
         port_ = port;
         target_latency_frames_ = clamp_latency_frames(pending_latency_frames_);
@@ -119,10 +174,9 @@ int Context::connect(const char *host, uint16_t port)
         auto_tracking_ = false;
     }
 
-    connecting_.store(true, std::memory_order_release);
     const int rc = client_->connect(host, port);
-    connecting_.store(false, std::memory_order_release);
     if (rc != 0) {
+        connecting_.store(false, std::memory_order_release);
         emit(AKICAST_EVENT_ERROR, rc, client_->last_error().c_str());
         return rc;
     }
@@ -133,6 +187,7 @@ int Context::connect(const char *host, uint16_t port)
     }
     last_audio_ns_.store(now_steady_ns(), std::memory_order_relaxed);
     connected_.store(true, std::memory_order_release);
+    connecting_.store(false, std::memory_order_release);
     sender_run_.store(true, std::memory_order_release);
     sender_ = std::thread([this] { sender_loop(); });
     emit(AKICAST_EVENT_CONNECTED, 0, "connected");
@@ -216,7 +271,8 @@ void Context::auto_latency_tick()
     auto_quiet_since_ = now;
     if (now < auto_raise_cooldown_until_)
         return;
-    if (pending_latency_frames_ >= kLatencyMaxFrames && target_latency_frames_ >= kLatencyMaxFrames)
+    if (pending_latency_frames_ >= clamp_latency_frames(UINT32_MAX) &&
+        target_latency_frames_ >= clamp_latency_frames(UINT32_MAX))
         return;
 
     /* Lands on next silence or reconnect. */
@@ -245,6 +301,41 @@ void Context::apply_pending_latency(const char *why)
     debug_log("latency retargeted (%s) -> %u ms", why, latency_frames_to_ms(want));
 }
 
+/* A receiver that runs out of packets fills the gap itself, which can be a loud burst of noise (24-bit on
+ * HomePod). So fade out, let what it has buffered play, and tear down while silence is still flowing. */
+void Context::end_stream(std::vector<float> &frame, std::chrono::steady_clock::time_point start, uint64_t n,
+                         bool playing)
+{
+    const uint32_t rate = format_.sample_rate;
+    const auto packets = [rate](uint32_t ms) { return (ms * rate / 1000 + kAlacFrames - 1) / kAlacFrames; };
+    const uint32_t buffered_ms = std::min(client_->target_latency_frames() * 1000 / rate, kEndDrainMaxMs);
+    const uint64_t teardown_at = 1 + packets(buffered_ms + kEndGuardMs);
+    const uint64_t total = teardown_at + packets(kEndGuardMs);
+
+    for (uint64_t i = 0; i < total && client_->is_connected(); ++i, ++n) {
+        std::this_thread::sleep_until(
+            start + std::chrono::nanoseconds(static_cast<int64_t>(n * kAlacFrames * 1000000000ULL / rate)));
+        if (i == 0) {
+            std::lock_guard lock(ring_mu_);
+            if (playing && ring_count_ >= kAlacFrames)
+                copy_pcm_ring(frame.data(), 0, ring_.data(), ring_read_, kAlacFrames, ring_frames_,
+                              cfg_.channels, false);
+            else /* nothing to fade: play the last packet backwards, which continues from its last sample */
+                for (size_t a = 0, b = kAlacFrames - 1; a < b; ++a, --b)
+                    for (size_t c = 0; c < cfg_.channels; ++c)
+                        std::swap(frame[a * cfg_.channels + c], frame[b * cfg_.channels + c]);
+            for (size_t j = 0; j < frame.size(); ++j)
+                frame[j] *= 0.5f + 0.5f * std::cos(3.14159265f * static_cast<float>(j / cfg_.channels) /
+                                                   static_cast<float>(kAlacFrames));
+        } else {
+            std::fill(frame.begin(), frame.end(), 0.0f);
+        }
+        if (i == teardown_at)
+            client_->send_teardown();
+        client_->send_pcm_frames(frame.data(), kAlacFrames);
+    }
+}
+
 void Context::sender_loop()
 {
 #ifdef _WIN32
@@ -256,6 +347,14 @@ void Context::sender_loop()
 #endif
     using clock = std::chrono::steady_clock;
     using ns = std::chrono::nanoseconds;
+
+    /* Built before the clock starts: a late first packet would be made up for by draining the ring. */
+    const uint32_t rate = format_.sample_rate;
+    const double drift_low = kDriftLowSeconds * rate;
+    const double drift_high = kDriftHighSeconds * rate;
+    const SincKernel drift_kernel(1.0, 32);
+    std::vector<float> drift_in((kAlacFrames + 1 + drift_kernel.taps()) * kDefaultChannels);
+    DriftSlip slip;
 
     while (sender_run_.load(std::memory_order_acquire)) {
         {
@@ -278,19 +377,24 @@ void Context::sender_loop()
     } audio_scheduling;
 #endif
 
-    std::vector<int16_t> frame(kAlacFrames * cfg_.channels);
+    std::vector<float> frame(kAlacFrames * cfg_.channels);
     const auto start = clock::now();
     uint64_t n = 0;
     uint32_t idle_run = 0;
-    std::vector<int16_t> drift_in((kAlacFrames + 2) * cfg_.channels);
+    uint32_t fine_slips = 0;
+    uint32_t coarse_slips = 0;
     double level_ema = static_cast<double>(kPrefillFrames);
     bool rebuffer = false;
-    while (sender_run_.load(std::memory_order_acquire)) {
-        const auto due = start + ns(static_cast<int64_t>(n * kAlacFrames * 1000000000ULL / kDefaultSampleRate));
+    for (;;) { /* left only through end_stream() or a lost connection */
+        const auto due = start + ns(static_cast<int64_t>(n * kAlacFrames * 1000000000ULL / rate));
         if (clock::now() < due)
             std::this_thread::sleep_until(due);
-        if (!sender_run_.load(std::memory_order_acquire))
+        if (!sender_run_.load(std::memory_order_acquire)) {
+            debug_log("drift corrections: fine=%u coarse=%u packets=%llu", fine_slips, coarse_slips,
+                      static_cast<unsigned long long>(n));
+            end_stream(frame, start, n, !rebuffer);
             break;
+        }
 
         /* No non-zero audio lately: not an underrun; auto latency may land here. */
         const bool silent =
@@ -306,42 +410,42 @@ void Context::sender_loop()
                 rebuffer = false;
             hold = rebuffer && !silent;
             if (!hold && ring_count_ >= kAlacFrames) {
-                /* Slew read rate ±1/352 from smoothed fill so producer clock drift does not underrun. */
+                /* Follow the producer's clock from the smoothed fill, harder only if the ring is far off. */
                 level_ema += (static_cast<double>(ring_count_) - level_ema) / 32.0;
+                if (!slip.active() && (level_ema < drift_low || level_ema > drift_high)) {
+                    const double off = std::max(drift_low - level_ema, level_ema - drift_high) / rate;
+                    const uint32_t packets = off < kDriftFineSeconds ? 16 : off < kDriftMediumSeconds ? 4 : 1;
+                    slip.begin(level_ema < drift_low ? -1 : 1, packets, kAlacFrames);
+                    ++(packets == 16 ? fine_slips : coarse_slips);
+                }
                 size_t take = kAlacFrames;
-                if (level_ema < kDriftLowFrames)
-                    take = kAlacFrames - 1;
-                else if (level_ema > kDriftHighFrames)
-                    take = kAlacFrames + 1;
-                if (take + 1 > ring_count_)
-                    take = kAlacFrames;
-
-                if (take == kAlacFrames) {
-                    ring_read_ = copy_pcm_ring(frame.data(), 0, ring_.data(), ring_read_, kAlacFrames,
-                                               kPcmRingFrames, cfg_.channels, false);
-                } else {
-                    /* Peek one extra sample so adjacent blocks join after interpolation. */
-                    copy_pcm_ring(drift_in.data(), 0, ring_.data(), ring_read_, take + 1,
-                                  kPcmRingFrames, cfg_.channels, false);
-                    ring_read_ = (ring_read_ + take) % kPcmRingFrames;
-                    const size_t ch = cfg_.channels;
-                    for (size_t j = 0; j < kAlacFrames; ++j) {
-                        const uint64_t pos = (static_cast<uint64_t>(j) * take << 16) / kAlacFrames;
-                        const size_t i = static_cast<size_t>(pos >> 16);
-                        const int64_t f = static_cast<int64_t>(pos & 0xffff);
-                        for (size_t c = 0; c < ch; ++c) {
-                            const int64_t a = drift_in[i * ch + c];
-                            const int64_t b = drift_in[(i + 1) * ch + c];
-                            frame[j * ch + c] = static_cast<int16_t>(a + (((b - a) * f) >> 16));
-                        }
+                if (slip.active()) {
+                    take = slip.take();
+                    if (take + drift_kernel.half() > ring_count_) { /* no look-ahead for the filter */
+                        slip.cancel();
+                        take = kAlacFrames;
                     }
+                }
+
+                if (!slip.active()) {
+                    ring_read_ = copy_pcm_ring(frame.data(), 0, ring_.data(), ring_read_, kAlacFrames,
+                                               ring_frames_, cfg_.channels, false);
+                } else {
+                    /* The filter also reads half() frames ahead, and behind into frames already sent. */
+                    const size_t behind = drift_kernel.half() - 1;
+                    copy_pcm_ring(drift_in.data(), 0, ring_.data(),
+                                  (ring_read_ + ring_frames_ - behind) % ring_frames_,
+                                  take + drift_kernel.taps() - 1, ring_frames_, kDefaultChannels, false);
+                    ring_read_ = (ring_read_ + take) % ring_frames_;
+                    slip.render(drift_kernel, drift_in.data(), frame.data());
                 }
                 ring_count_ -= take;
                 have = true;
             }
         }
         if (!have) {
-            std::fill(frame.begin(), frame.end(), int16_t(0));
+            slip.cancel();
+            std::fill(frame.begin(), frame.end(), 0.0f);
             if (!silent && !hold)
                 underruns_.fetch_add(1, std::memory_order_relaxed);
         }
@@ -374,55 +478,39 @@ int Context::push_pcm(const int16_t *interleaved, size_t frames)
 {
     if (!interleaved || frames == 0)
         return -1;
-    if (!connected_.load(std::memory_order_acquire))
-        return -2;
-    if (cfg_.channels != 2 || cfg_.sample_rate != 44100)
-        return -3;
-
-    bool has_signal = false;
-    for (size_t i = 0, total = frames * cfg_.channels; i < total; ++i) {
-        if (interleaved[i] != 0) {
-            has_signal = true;
-            break;
-        }
+    std::lock_guard lock(push_mu_);
+    try {
+        push_scratch_.resize(frames * 2);
+    } catch (const std::bad_alloc &) {
+        return -5;
     }
-
-    std::lock_guard lock(ring_mu_);
-    if (!connected_.load(std::memory_order_acquire))
-        return -2;
-    if (has_signal)
-        last_audio_ns_.store(now_steady_ns(), std::memory_order_relaxed);
-    const size_t accepted = std::min(kPcmRingFrames - ring_count_, frames);
-    if (accepted) {
-        ring_write_ = copy_pcm_ring(ring_.data(), ring_write_, interleaved, 0, accepted,
-                                    kPcmRingFrames, cfg_.channels, true);
-        ring_count_ += accepted;
-    }
-    frames_dropped_.fetch_add(frames - accepted, std::memory_order_relaxed);
-    frames_accepted_.fetch_add(accepted, std::memory_order_relaxed);
-    return static_cast<int>(accepted);
+    for (size_t i = 0; i < push_scratch_.size(); ++i)
+        push_scratch_[i] = static_cast<float>(interleaved[i]) / 32768.0f;
+    return push_converted(push_scratch_.data(), frames, format_.sample_rate);
 }
 
-int Context::push_pcm_rate(const int16_t *interleaved, size_t frames, uint32_t input_sample_rate)
+int Context::push_f32_rate(const float *interleaved, size_t frames, uint32_t input_sample_rate)
 {
     if (!interleaved || frames == 0)
         return -1;
+    std::lock_guard lock(push_mu_);
+    return push_converted(interleaved, frames, input_sample_rate);
+}
+
+/* push_mu_ held, which also keeps format_ stable. */
+int Context::push_converted(const float *interleaved, size_t frames, uint32_t input_sample_rate)
+{
     if (input_sample_rate < 8000 || input_sample_rate > 192000)
         return -4;
     if (!connected_.load(std::memory_order_acquire))
         return -2;
-    if (cfg_.channels != 2 || cfg_.sample_rate != kDefaultSampleRate)
-        return -3;
 
-    std::lock_guard lock(resampler_mu_);
-    if (input_sample_rate == kDefaultSampleRate) {
+    if (input_sample_rate == format_.sample_rate) {
         resampler_.reset();
-        resampler_output_.clear();
-        return push_pcm(interleaved, frames);
+        return enqueue(interleaved, frames);
     }
-
     try {
-        if (!resampler_.process(interleaved, frames, input_sample_rate, kDefaultSampleRate,
+        if (!resampler_.process(interleaved, frames, input_sample_rate, format_.sample_rate,
                                 resampler_output_))
             return -4;
     } catch (const std::bad_alloc &) {
@@ -432,7 +520,29 @@ int Context::push_pcm_rate(const int16_t *interleaved, size_t frames, uint32_t i
     }
     if (resampler_output_.empty())
         return 0;
-    return push_pcm(resampler_output_.data(), resampler_output_.size() / 2);
+    return enqueue(resampler_output_.data(), resampler_output_.size() / 2);
+}
+
+int Context::enqueue(const float *interleaved, size_t frames)
+{
+    /* Below half a 16-bit step is silence at either depth as far as underrun tracking goes. */
+    const bool has_signal = std::any_of(interleaved, interleaved + frames * cfg_.channels,
+                                        [](float v) { return std::abs(v) > 0.5f / 32768.0f; });
+
+    std::lock_guard lock(ring_mu_);
+    if (!connected_.load(std::memory_order_acquire))
+        return -2;
+    if (has_signal)
+        last_audio_ns_.store(now_steady_ns(), std::memory_order_relaxed);
+    const size_t accepted = std::min(ring_frames_ - ring_count_, frames);
+    if (accepted) {
+        ring_write_ = copy_pcm_ring(ring_.data(), ring_write_, interleaved, 0, accepted,
+                                    ring_frames_, cfg_.channels, true);
+        ring_count_ += accepted;
+    }
+    frames_dropped_.fetch_add(frames - accepted, std::memory_order_relaxed);
+    frames_accepted_.fetch_add(accepted, std::memory_order_relaxed);
+    return static_cast<int>(accepted);
 }
 
 void Context::get_stats(akicast_stats &out) const
@@ -442,7 +552,7 @@ void Context::get_stats(akicast_stats &out) const
     out.frames_dropped = frames_dropped_.load(std::memory_order_relaxed);
     out.underruns = underruns_.load(std::memory_order_relaxed);
     out.queued_frames = static_cast<uint32_t>(ring_count_);
-    out.queue_capacity_frames = kPcmRingFrames;
+    out.queue_capacity_frames = static_cast<uint32_t>(ring_frames_);
 }
 
 void Context::set_volume(int volume_0_100)
@@ -477,6 +587,7 @@ void Context::set_latency_auto()
 
 uint32_t Context::latency_ms() const
 {
+    std::lock_guard lock(mu_);
     return latency_frames_to_ms(target_latency_frames_);
 }
 

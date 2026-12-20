@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.19)
-project(akicast VERSION 0.1.3 LANGUAGES CXX)
+project(akicast VERSION 0.1.4 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -30,13 +30,13 @@ add_library(akicast ${AKICAST_LIB_TYPE}
     src/discovery/discover.cpp
     src/crypto/ed25519.cpp
     src/crypto/x25519.cpp
+    src/homekit/atvauthenticator.cpp
     src/homekit/util.cpp
     src/homekit/number.cpp
     src/homekit/tlv.cpp
     src/homekit/encryption.cpp
     src/homekit/credentials.cpp
     src/homekit/srp.cpp
-    src/homekit/atvauthenticator.cpp
     src/homekit/bplist.cpp
     src/airplay/client.cpp
 )
@@ -99,6 +99,13 @@ if(AKICAST_BUILD_TESTS)
     add_executable(akicast_pcm_resampler_test tests/pcm_resampler_test.cpp)
     target_include_directories(akicast_pcm_resampler_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
     target_link_libraries(akicast_pcm_resampler_test PRIVATE akicast::akicast)
+
+    add_executable(akicast_drift_slip_test tests/drift_slip_test.cpp)
+    target_include_directories(akicast_drift_slip_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_link_libraries(akicast_drift_slip_test PRIVATE akicast::akicast)
+    add_executable(akicast_alac_test tests/alac_test.cpp)
+    target_include_directories(akicast_alac_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_link_libraries(akicast_alac_test PRIVATE akicast::akicast)
 
     add_executable(akicast_bplist_test tests/bplist_extract_test.cpp)
     target_include_directories(akicast_bplist_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)

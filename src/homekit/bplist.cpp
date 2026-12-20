@@ -347,10 +347,11 @@ Bytes bplist_create_set_peers(const Bytes &receiver_ip, const Bytes &local_ip)
 }
 
 Bytes bplist_create_setup_ap2_2(uint16_t control_port, const Bytes &shk, uint64_t stream_connection_id,
-                                uint32_t latency_min_frames, uint32_t latency_max_frames)
+                                uint32_t latency_min_frames, uint32_t latency_max_frames,
+                                const StreamFormat &format)
 {
     std::vector<std::pair<Bytes, PlistValue>> stream = {
-        {bytes_from_str("audioFormat"), PlistValue::num(262144)},
+        {bytes_from_str("audioFormat"), PlistValue::num(alac_format_flag(format))},
         {bytes_from_str("audioMode"), PlistValue::str(bytes_from_str("default"))},
         {bytes_from_str("controlPort"), PlistValue::num(control_port)},
         {bytes_from_str("ct"), PlistValue::num(2)},
@@ -358,8 +359,8 @@ Bytes bplist_create_setup_ap2_2(uint16_t control_port, const Bytes &shk, uint64_
         {bytes_from_str("latencyMax"), PlistValue::num(latency_max_frames)},
         {bytes_from_str("latencyMin"), PlistValue::num(latency_min_frames)},
         {bytes_from_str("shk"), PlistValue::data(shk)},
-        {bytes_from_str("spf"), PlistValue::num(352)},
-        {bytes_from_str("sr"), PlistValue::num(44100)},
+        {bytes_from_str("spf"), PlistValue::num(kAlacFrames)},
+        {bytes_from_str("sr"), PlistValue::num(format.sample_rate)},
         {bytes_from_str("type"), PlistValue::num(0x60)},
         {bytes_from_str("supportsDynamicStreamID"), PlistValue::boolean_value(false)},
         {bytes_from_str("streamConnectionID"), PlistValue::num(stream_connection_id)},

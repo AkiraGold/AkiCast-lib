@@ -46,8 +46,7 @@ int main()
 
     const Bytes packed = pack_u16_le(0x1234);
     expect(unpack_u16_le(packed) == 0x1234, "u16 le");
-    const Bytes p64 = pack_u64_le(0x0102030405060708ULL);
-    expect(unpack_u64_le(p64) == 0x0102030405060708ULL, "u64 le");
+    expect(pack_u64_le(0x0102030405060708ULL) == Bytes{8, 7, 6, 5, 4, 3, 2, 1}, "u64 le");
 
     const Bytes tlv = tlv_encode(Sequence, Bytes{0x01}, {{PublicKey, Bytes(32, 0xab)}});
     auto decoded = tlv_decode(tlv);
@@ -62,13 +61,16 @@ int main()
     const Bytes opened = verify_and_decrypt(sealed.first, sealed.second, nullptr, nonce, key);
     expect(opened == plain, "chacha open");
 
-    const Bytes derived = hkdf("sha512", {}, key, bytes_from_str("info"), 32);
-    expect(derived.size() == 32, "hkdf");
+    /* RFC 5869 test case 1 */
+    expect(hkdf("sha256", hex_to_bytes("000102030405060708090a0b0c"), Bytes(22, 0x0b),
+                hex_to_bytes("f0f1f2f3f4f5f6f7f8f9"), 42) ==
+               hex_to_bytes("3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865"),
+           "hkdf");
 
-    Credentials cred("id", Bytes{1, 2}, "pair", Bytes(32, 3), key);
+    Credentials cred(key);
     const Bytes enc = cred.encrypt(plain);
     expect(!enc.empty(), "cred encrypt");
-    Credentials cred2("id", Bytes{1, 2}, "pair", Bytes(32, 3), key);
+    Credentials cred2(key);
     expect(cred2.decrypt(enc) == plain, "cred decrypt roundtrip");
 
     const Bytes audio(1416, 0xc4);
@@ -95,8 +97,6 @@ int main()
     const Bytes plist = bplist_create_setup_ap2_2(6000, shk, 42, 11025, 88200);
     expect(plist.size() > 8 && bytes_as_string(bytes_left(plist, 8)) == "bplist00", "bplist create");
 
-    const std::string hex = bytes_to_hex(Bytes{0xde, 0xad});
-    expect(hex == "dead", "hex encode");
     expect(hex_to_bytes("dead") == Bytes{0xde, 0xad}, "hex decode");
 
     if (fails) {

@@ -131,29 +131,12 @@ Bytes hkdf(const std::string &hash_alg, const Bytes &salt, const Bytes &ikm,
     Bytes output;
     Bytes prev;
     for (int i = 0; i < num_blocks; ++i) {
-        HMAC_CTX *hmac = HMAC_CTX_new();
-        if (!hmac)
+        Bytes input = bytes_concat(prev, info);
+        input.push_back(static_cast<uint8_t>(i + 1));
+        prev.assign(static_cast<size_t>(hash_len), 0);
+        if (!HMAC(md, prk.data(), static_cast<int>(prk.size()), input.data(), input.size(), prev.data(), nullptr))
             return {};
-        if (HMAC_Init_ex(hmac, prk.data(), static_cast<int>(prk.size()), md, nullptr) != 1) {
-            HMAC_CTX_free(hmac);
-            return {};
-        }
-        if (!prev.empty())
-            HMAC_Update(hmac, prev.data(), prev.size());
-        HMAC_Update(hmac, info.data(), info.size());
-        const unsigned char counter = static_cast<unsigned char>(i + 1);
-        HMAC_Update(hmac, &counter, 1);
-
-        Bytes block(static_cast<size_t>(hash_len), 0);
-        unsigned int block_len = 0;
-        if (HMAC_Final(hmac, block.data(), &block_len) != 1) {
-            HMAC_CTX_free(hmac);
-            return {};
-        }
-        block.resize(block_len);
-        prev = block;
-        bytes_append(output, block);
-        HMAC_CTX_free(hmac);
+        bytes_append(output, prev);
     }
 
     output.resize(static_cast<size_t>(size));

@@ -37,7 +37,7 @@ static void usage(const char *argv0)
 {
     std::fprintf(stderr,
                  "Usage: %s [--host HOST] [--port PORT] [--seconds N] [--hz F] [--latency auto|MS] "
-                 "[--connect-timeout MS] [--volume 0-100]\n"
+                 "[--connect-timeout MS] [--volume 0-100] [--rate 44100|48000] [--bits 16|24]\n"
                  "  --latency auto   adapt from underruns/retransmits (default, starts ~100 ms)\n"
                  "  --latency MS     fixed latency in milliseconds (~32–2000)\n"
                  "Connects with a blocking AirPlay 2 handshake, then streams ALAC RTP.\n",
@@ -54,6 +54,8 @@ int main(int argc, char **argv)
     uint32_t latency_ms = 0;
     int volume = -1;
     uint32_t connect_timeout_ms = 0;
+    uint32_t sample_rate = 44100;
+    uint16_t bits = 16;
 
     for (int i = 1; i < argc; ++i) {
         if (!std::strcmp(argv[i], "--host") && i + 1 < argc) {
@@ -66,6 +68,10 @@ int main(int argc, char **argv)
             hz = std::atof(argv[++i]);
         } else if (!std::strcmp(argv[i], "--connect-timeout") && i + 1 < argc) {
             connect_timeout_ms = static_cast<uint32_t>(std::strtoul(argv[++i], nullptr, 10));
+        } else if (!std::strcmp(argv[i], "--rate") && i + 1 < argc) {
+            sample_rate = static_cast<uint32_t>(std::strtoul(argv[++i], nullptr, 10));
+        } else if (!std::strcmp(argv[i], "--bits") && i + 1 < argc) {
+            bits = static_cast<uint16_t>(std::strtoul(argv[++i], nullptr, 10));
         } else if (!std::strcmp(argv[i], "--volume") && i + 1 < argc) {
             char *end = nullptr;
             const char *arg = argv[++i];
@@ -110,6 +116,11 @@ int main(int argc, char **argv)
         std::fprintf(stderr, "akicast_create failed\n");
         return 1;
     }
+    if (akicast_set_format(ctx, sample_rate, bits) != 0) {
+        std::fprintf(stderr, "unsupported format %u Hz / %u-bit\n", sample_rate, bits);
+        akicast_destroy(ctx);
+        return 2;
+    }
 
     if (latency_auto)
         akicast_set_latency_auto(ctx);
@@ -124,12 +135,12 @@ int main(int argc, char **argv)
         return 1;
     }
 
+    std::printf("format: %u Hz / %u-bit\n", sample_rate, bits);
     std::printf("latency: %s (%u ms)\n", latency_auto ? "auto" : "fixed", akicast_get_latency_ms(ctx));
 
-    constexpr int sample_rate = 44100;
     constexpr int channels = 2;
     constexpr size_t chunk_frames = 352;
-    std::vector<int16_t> buf(chunk_frames * channels);
+    std::vector<float> buf(chunk_frames * channels);
 
     const size_t total_frames = static_cast<size_t>(seconds * sample_rate);
     size_t sent = 0;
@@ -140,7 +151,7 @@ int main(int argc, char **argv)
     while (sent < total_frames) {
         const size_t n = std::min(chunk_frames, total_frames - sent);
         for (size_t i = 0; i < n; ++i) {
-            const int16_t s = static_cast<int16_t>(std::sin(phase) * 0.2 * 32767.0);
+            const float s = static_cast<float>(std::sin(phase) * 0.2);
             buf[i * 2] = s;
             buf[i * 2 + 1] = s;
             phase += step;
@@ -148,9 +159,9 @@ int main(int argc, char **argv)
                 phase -= 2.0 * M_PI;
         }
 
-        const int got = akicast_push_pcm(ctx, buf.data(), n);
+        const int got = akicast_push_f32_rate(ctx, buf.data(), n, sample_rate);
         if (got < 0) {
-            std::fprintf(stderr, "akicast_push_pcm error %d after %zu frames\n", got, sent);
+            std::fprintf(stderr, "akicast_push_f32_rate error %d after %zu frames\n", got, sent);
             break;
         }
         sent += static_cast<size_t>(got);
